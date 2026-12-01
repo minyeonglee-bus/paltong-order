@@ -7,3 +7,9 @@
 --    only by that rider (auth.uid() = rider_id). raise 'rider_app_only'.
 --    Emergency: admin_rider_force(order, 'delivering'|'arrived'|'done', price pin, reason) → rider_force_log + admin push.
 -- 3) dk_status_report: DK no longer moves orders with rider_id to delivering/arrived/done (our app → DK still syncs).
+
+-- 4) 2026-12-01 09:05 rider fee auto (migrations rider_fee_auto in both DBs)
+--    order DB: rider_fee_for(fee, addr): Cavite → 500 · ≤200 → 0 · 250 → 100 · 400 → 200 · else null (admin push "규칙 없음")
+--    trigger orders_rider_fee_auto (status → done, rider_id, not pickup) → payroll RPC order_rider_fee_sync (cashbook_link token)
+--    payroll: entries.src_rider_order (unique), links an existing hand-written delivery row with the same order code (±1 day),
+--    else inserts staff/delivery/CASH "<employee> DK-4" staff_name 'Auto'. Trigger cb_rider_fee_dup_guard blocks writing it again by hand.
