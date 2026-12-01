@@ -984,9 +984,14 @@ function cardHTML(o){
       <input class="note-in" placeholder="반려 사유 (예: 금액이 다릅니다 / 영수증이 잘 안보여요)" value="${esc(d.rnote||"")}" data-draft="${o.id}|rnote">
       <div class="btn-row"><button class="ghost-btn sm" data-act="rejectrc">영수증 반려 (다시 올리게 하기)</button></div>`;
   }
+  // 🛵 우리 기사 배정 주문: 출발·도착·완료는 기사 앱에서만 (사장님 12/1). 급할 때만 🔓 관리자 비밀번호 + 사유
+  const riderOnly = !!o.rider_id && !pick;
+  const riderHint = (what) => `<p class="hint" style="margin:6px 0;color:#b45309;font-weight:700">🛵 ${L(`${esc(riderName(o.rider_id))} 기사가 기사 앱에서 ${what}을 눌러야 해요`, `${esc(riderName(o.rider_id))} must press it in the rider app`)}</p>
+      <div class="btn-row"><button class="ghost-btn sm" data-act="riderforce">🔓 ${L("기사 앱 대신 처리 (관리자 비밀번호 · 사유)", "Override (admin password · reason)")}</button></div>`;
   if(o.status === "confirmed"){
     action = `<div class="sum-row total"><span>${isOnlinePay(o.payment) ? (extraDue(o) ? L("결제완료 ", "Paid ") + peso(o.paid_total) + L(" + 추가분", " + add-on") : L("결제완료", "Paid")) : "현금 수령 예정"}</span><b>${peso(o.total)}</b></div>
-      <div class="btn-row"><button class="ghost-btn sm" data-act="print">🖨 영수증 인쇄${printed[o.id] ? " (다시)" : ""}</button>${pick ? `<button class="primary-btn sm" data-act="ready">🔔 준비 완료 (손님 알림)</button>` : `<button class="primary-btn sm" data-act="deliver">🛵 배달 출발</button>`}</div>
+      <div class="btn-row"><button class="ghost-btn sm" data-act="print">🖨 영수증 인쇄${printed[o.id] ? " (다시)" : ""}</button>${pick ? `<button class="primary-btn sm" data-act="ready">🔔 준비 완료 (손님 알림)</button>` : riderOnly ? "" : `<button class="primary-btn sm" data-act="deliver">🛵 배달 출발</button>`}</div>
+      ${riderOnly ? riderHint(L("출발", "start")) : ""}
       <div class="hint" style="margin-top:6px" ${pick ? "hidden" : ""}>배달비 ${peso(o.delivery_fee)} ${o.fee_source ? `<span class="en">${feeSrcLabel(o)}</span>` : ""} <button class="chip" data-act="editfee">✏️ 배달료 수정</button></div>
       ${o.receipt_path ? `<div class="btn-row"><button class="ghost-btn sm" data-act="showrc">영수증 사진 보기</button></div>` : ""}`;
   }
@@ -994,7 +999,8 @@ function cardHTML(o){
     action = `${o.arrived_at && !pick ? `<p class="hint" style="margin:0 0 6px;color:#e07b00;font-weight:700">📍 ${L("기사 배송 도착", "Rider arrived")} · ${fmtTime(o.arrived_at)}</p>` : ""}<div class="sum-row total"><span>${isOnlinePay(o.payment) ? "결제완료" : "현금 수령"}</span><b>${peso(o.total)}</b></div>
       ${pick ? `<p class="hint" style="margin:6px 0">${L("🏃 손님에게 '픽업 준비 완료'가 표시되고 있습니다.", "🏃 The customer sees 'Ready for pickup'.")} ${isOnlinePay(o.payment) ? "" : L(`매장에서 현금 ${peso(o.total)} 받기`, `Collect ${peso(o.total)} cash at the store`)}</p>` : `<div class="hint" style="margin:6px 0">${o.tracking_url ? `📍 <a href="${esc(o.tracking_url)}" target="_blank" rel="noopener">배달 위치 링크</a> (손님 화면에 '위치 확인' 버튼 표시 중)` : "📍 위치 링크 없음"} <button class="chip" data-act="tracklink">${o.tracking_url ? "링크 수정" : "링크 입력"}</button></div>
       <div class="hint" style="margin-bottom:6px">배달비 ${peso(o.delivery_fee)} ${o.fee_source ? `<span class="en">${feeSrcLabel(o)}</span>` : ""} <button class="chip" data-act="editfee">✏️ 배달료 수정</button></div>`}
-      <div class="btn-row"><button class="ghost-btn sm" data-act="print">🖨 인쇄</button><button class="primary-btn sm green" data-act="done">${pick ? "✅ 픽업 완료" : "배달 완료"}</button></div>`;
+      <div class="btn-row"><button class="ghost-btn sm" data-act="print">🖨 인쇄</button>${riderOnly ? "" : `<button class="primary-btn sm green" data-act="done">${pick ? "✅ 픽업 완료" : "배달 완료"}</button>`}</div>
+      ${riderOnly ? riderHint(o.arrived_at ? L("완료", "done") : L("도착 · 완료", "arrived · done")) : ""}`;
   }
   if(o.status === "done" || o.status === "cancelled"){
     action = `${o.total != null ? `<div class="sum-row total"><span>합계</span><b>${peso(o.total)}</b></div>` : ""}
@@ -1132,6 +1138,18 @@ const notifyCustomer = o => !PT.isDine(o) && o.source !== "external" && o.status
 /* 🔓 완료된 주문 가격 수정 (52단계): 관리자 비밀번호가 맞으면 10분 동안 그 주문의 ✏️·🎁·메뉴 추가·최종 금액이 열려요 */
 const unlockUntil = {};
 const priceUnlocked = o => o.status === "done" && api.priceUnlock && api.priceUnlock[o.id] != null && (unlockUntil[o.id] || 0) > Date.now();
+/* 🔓 기사 앱 대신 처리 — 기사 폰이 꺼졌을 때 등 (관리자 비밀번호 + 사유, 사장님 푸시, 기록 남음) */
+async function riderForce(o){
+  const to = o.status === "confirmed" ? "delivering" : o.status === "delivering" ? (o.arrived_at ? "done" : (confirm(L("확인 = 배달 완료 / 취소 = 도착만 표시", "OK = Delivered / Cancel = Arrived only")) ? "done" : "arrived")) : null;
+  if(!to) return;
+  const label = { delivering: L("배달 출발", "Out for delivery"), arrived: L("도착", "Arrived"), done: L("배달 완료", "Delivered") }[to];
+  const reason = prompt(L(`${PT.orderCode(o)} → ${label}\n기사 앱에서 못 누른 이유 (사장님께 알림이 가요)`, `${PT.orderCode(o)} → ${label}\nWhy couldn't the rider press it? (owner is notified)`), "");
+  if(reason == null) return;
+  if(reason.trim().length < 3) return toast(L("사유를 적어주세요", "Enter a reason"), 3000);
+  const pin = await askPricePin(L(`${PT.orderCode(o)} 기사 앱 대신 '${label}' — 관리자 비밀번호`, `${PT.orderCode(o)} override '${label}' — admin password`)); if(pin == null) return;
+  try{ await api.riderForce(o.id, to, pin, reason.trim()); toast(L(`${PT.orderCode(o)} ${label} (관리자 처리)`, `${PT.orderCode(o)} ${label} (override)`), 3500); await loadOrders(); }
+  catch(e){ toast(PT.errMsg(e), 4500); }
+}
 async function unlockDonePrice(o){
   const pin = await askPricePin(L(`${PT.orderCode(o)} 완료된 주문 가격 수정 — 매출이 바뀌어요`, `${PT.orderCode(o)} edit a completed order — sales will change`)); if(pin == null) return;
   try{ if(!(await api.checkPricePin(pin))){ toast(PT.errMsg("price_pin_wrong"), 3500); return; } }catch(e){ toast(PT.errMsg(e), 4000); return; }
@@ -1760,6 +1778,8 @@ async function act(o, a, btn){
   }
   // 배달 출발: 픽업 · 우리 기사 배정 · 이미 라라무브 등 외부 링크가 있으면 바로 출발, 아니면 라라무브 링크 칸
   // (외부 주문은 우리 추적 링크가 자동으로 붙어 있어서 예전엔 이 칸이 안 떴음)
+  if(a === "riderforce") return riderForce(o);
+  if(["deliver", "done"].includes(a) && o.rider_id && o.order_type !== "pickup"){ toast(PT.errMsg("rider_app_only"), 4000); return; }
   if(a === "deliver" && (o.order_type === "pickup" || o.rider_id || (o.tracking_url && !isOurTrack(o)))){ await run({ status: "delivering" }, L(`#${o.order_no} 배달 출발`, `#${o.order_no} out for delivery`)); return; }
   if(a === "deliver" || a === "tracklink"){
     const v = prompt(L(`#${o.order_no} 배달 위치 링크 (라라무브·삼성 추적 링크 등)\n붙여넣으면 손님 화면에 '📍 배달 위치 확인' 버튼이 생깁니다. 없으면 비워두세요.`, `#${o.order_no} rider tracking link (Lalamove / Samsung tracker etc.)\nThe customer gets a '📍 Track my rider' button. Leave empty if none.`), o.tracking_url && !isOurTrack(o) ? o.tracking_url : "");   // 우리 추적 링크는 미리 채우지 않음 (빈칸)

@@ -1,0 +1,9 @@
+-- 2026-12-01 (applied via migrations: rider_gps_watch, dk_status_skip_rider_orders, rider_app_only_status)
+-- 1) rider_gps_watch_run() every minute (cron rider-gps-watch):
+--    delivering + no GPS 3+ min → push to rider's payroll-app phone every 3 min (payroll RPC pr_rider_gps_nudge) + admin push once per order
+--    on duty, not delivering, no GPS 10+ min → rider push every 15 min
+--    config: rider_gps_cfg (server-only), state: rider_gps_watch
+-- 2) orders_rider_app_only trigger: our-rider (non-pickup) orders → delivering / arrived / done, or rider change while delivering,
+--    only by that rider (auth.uid() = rider_id). raise 'rider_app_only'.
+--    Emergency: admin_rider_force(order, 'delivering'|'arrived'|'done', price pin, reason) → rider_force_log + admin push.
+-- 3) dk_status_report: DK no longer moves orders with rider_id to delivering/arrived/done (our app → DK still syncs).
