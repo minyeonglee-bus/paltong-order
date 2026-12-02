@@ -150,6 +150,9 @@ async function handleDk(req: Request, dk: any) {
   const { data: state } = await sb.from("ai_dk_state").select("*").eq("ref", ref).maybeSingle();
   if (!dk.test && state?.paused_until && new Date(state.paused_until) > new Date()) return json({ skip: "paused" });
   if (!dk.test && state?.last_sig === sig) return json({ skip: "done" });
+  // 직원이 이 방에서 직접 답한 적이 있으면 (🤖·배달K 자동 안내 말고) AI는 빠짐 (사장님 12/2)
+  const staffMsg = msgs.filter((m: any) => m.side === "store" && (m.img || !/^(🤖|📩|📋|🍳|🚚|💁|🛵|빨통 배달 위치 확인|문의를 종료)/.test(m.text))).pop();
+  if (!dk.test && staffMsg) return json({ skip: "staff" });
 
   let orderText = kind === "questions" ? "This is a DeliveryK inquiry (no order yet)." : `DeliveryK order #${ref} (not found in the store app).`;
   if (kind === "orders") {
@@ -178,7 +181,7 @@ async function handleDk(req: Request, dk: any) {
     const handoff = !!out.handoff;
     if (!dk.test) {
       await sb.from("ai_dk_state").upsert({ ref, last_sig: sig, replied_at: new Date().toISOString(),
-        paused_until: handoff ? new Date(Date.now() + 2 * 3600e3).toISOString() : state?.paused_until ?? null, updated_at: new Date().toISOString() });
+        paused_until: state?.paused_until ?? null, updated_at: new Date().toISOString() });
       if (handoff) {
         try { await sb.rpc("push_send", { p_title: "🙋 배달K 채팅 — 직원 확인 필요", p_body: `#${ref} ${dk.name || ""}: ${last.text.slice(0, 60)}${out.reason ? " · " + out.reason : ""}`, p_tag: "aidk-" + ref, p_kind: "msg" }); } catch (_) { /* 푸시 실패해도 답장은 유지 */ }
       }
