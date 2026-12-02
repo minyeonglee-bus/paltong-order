@@ -128,6 +128,7 @@ THIS CHAT IS IN THE DELIVERYK (배달K) APP, not on our website:
 - Do not send them to paltong-order.com to order.
 - If ORDER is given, it is this customer's DeliveryK order as tracked by the store — you may tell its status.
 - Korean won (KRW) payment in DeliveryK: explain the GLN steps from the FAQ, then say a staff member will send the store's payment QR right away, and set handoff=true (staff sends the QR image).
+- REQUESTS (owner rule): if the latest customer message asks the store to DO, ADD or CHANGE something for them — e.g. "무 더 주세요", "소스 챙겨주세요", "젓가락 넣어주세요", "덜 맵게 해주세요", "문 앞에 두고 가주세요", "주소 바꿔주세요", extra items, packing, cooking or delivery instructions — do NOT reply at all: set "request": true and leave reply_ko and reply_en empty. A staff member will read it and answer. Questions that only ask for information ("~알려주세요", "가능한가요?", "얼마예요?") are NOT requests — answer them normally.
 - Reply in ONE language: Korean if the customer wrote Korean, otherwise the customer's language (put it in reply_en). Still fill reply_ko.`;
 
 // 🛵 배달K 모드: 확장 프로그램이 읽은 대화 → 답장 (보내기는 확장 프로그램이)
@@ -163,6 +164,14 @@ async function handleDk(req: Request, dk: any) {
   if (!key) return json({ error: "no key" }, 500);
   try {
     const { out, usage } = await callClaude(key, SYSTEM + "\n" + DK_NOTE, user);
+    if (out.request === true || out.request === "true" || !String(out.reply_ko || out.reply || out.reply_en || "").trim()) {   // 🙋 "~주세요" 요청은 AI가 답하지 않고 직원에게만 알림 (사장님 12/2)
+      if (!dk.test) {
+        await sb.from("ai_dk_state").upsert({ ref, last_sig: sig, replied_at: null, paused_until: state?.paused_until ?? null, updated_at: new Date().toISOString() });
+        try { await sb.rpc("push_send", { p_title: "🙋 배달K 손님 요청 — 직원 답장 필요", p_body: `#${ref} ${dk.name || ""}: ${last.text.slice(0, 80)}`, p_tag: "aidk-" + ref, p_kind: "msg" }); } catch (_) { /* 무시 */ }
+      }
+      await log({ dk_ref: ref, action: "request", reason: out.reason || null, model: MODEL, in_tokens: usage.input_tokens, out_tokens: usage.output_tokens });
+      return json({ reply: null, request: true, reason: out.reason || null });
+    }
     const ko = String(out.reply_ko || out.reply || "").trim(), other = String(out.reply_en || "").trim();
     const reply = HANGUL.test(last.text) || !other ? ko : other;
     if (!reply) throw new Error("empty reply");
