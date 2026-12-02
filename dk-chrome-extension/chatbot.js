@@ -1,4 +1,4 @@
-// 🤖 빨통 DK 연결 1.4.1 — 배달K 채팅·문의 AI 자동 답장 (사장님 12/2)
+// 🤖 빨통 DK 연결 1.4.2 — 배달K 채팅·문의 AI 자동 답장 (사장님 12/2)
 // 직원이 보는 배달K 주문 화면은 그대로 두고, 안 보이는 창(iframe)에서:
 //   채팅 목록에 새 손님 메시지 → 30초 기다림(직원이 먼저 답하면 넘어감) → 그 방을 목록에서 눌러 열기
 //   → 방 제목의 번호·손님 이름이 맞는지 확인 (주소로 바로 열면 다른 손님 방이 열리는 배달K 문제가 있어서)
@@ -103,7 +103,8 @@
 
   let busy = false, disabledUntil = 0;
   async function cycle(){
-    if(busy || !/^\/order/.test(location.pathname) || Date.now() < disabledUntil) return;
+    if(!chrome.runtime || !chrome.runtime.id){ clearInterval(timer); return; }   // 확장 프로그램을 새로 고치면 옛 스크립트는 멈춤
+    if(busy || !/^\/(order|chats)/.test(location.pathname) || Date.now() < disabledUntil) return;   // 주문 화면이나 채팅방을 보고 있어도 동작
     const lease = await chrome.runtime.sendMessage({ type: "botLease" }).catch(() => null);
     if(!lease || !lease.ok) return;   // 배달K 탭이 여러 개면 한 탭만
     busy = true;
@@ -129,6 +130,6 @@
     }catch(e){ await stat({ botLastResult: "error: " + String(e && e.message || e) }); }
     finally{ busy = false; }
   }
-  setInterval(cycle, CYCLE_MS);
+  const timer = setInterval(cycle, CYCLE_MS);
   setTimeout(cycle, 6000);
 })();
