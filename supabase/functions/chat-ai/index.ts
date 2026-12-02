@@ -138,6 +138,8 @@ THIS CHAT IS IN THE DELIVERYK (배달K) APP, not on our website:
 - If ORDER is given, it is this customer's DeliveryK order as tracked by the store — you may tell its status.
 - Korean won (KRW) payment in DeliveryK: explain the GLN steps from the FAQ, then say a staff member will send the store's payment QR right away, and set handoff=true (staff sends the QR image).
 - REQUESTS (owner rule): if the latest customer message asks the store to DO, ADD or CHANGE something for them — e.g. "무 더 주세요", "소스 챙겨주세요", "젓가락 넣어주세요", "덜 맵게 해주세요", "문 앞에 두고 가주세요", "주소 바꿔주세요", extra items, packing, cooking or delivery instructions — do NOT reply at all: set "request": true and leave reply_ko and reply_en empty. A staff member will read it and answer. Questions that only ask for information ("~알려주세요", "가능한가요?", "얼마예요?", "~안 되나요?", "~없나요?", "무료배달 돼요?", "최소주문 있어요?") are NOT requests — always answer them. Asking for a discount or free delivery as a favor is also NOT a silent request: reply politely and hand off.
+- If the customer sends a phone number (e.g. after we asked for a Philippine number), thank them warmly and say the rider will call that number on arrival (e.g. "감사합니다! 기사님이 도착하면 이 번호로 연락드릴게요 🙏"). Do not hand off for this.
+- Messages starting with 🔔 or 📞 are the store's automatic notices (order accepted, rider, delivery, phone-number request).
 - Reply in ONE language: Korean if the customer wrote Korean, otherwise the customer's language (put it in reply_en). Still fill reply_ko.`;
 
 // 🛵 배달K 모드: 확장 프로그램이 읽은 대화 → 답장 (보내기는 확장 프로그램이)
@@ -160,13 +162,21 @@ async function handleDk(req: Request, dk: any) {
   if (!dk.test && state?.paused_until && new Date(state.paused_until) > new Date()) return json({ skip: "paused" });
   if (!dk.test && state?.last_sig === sig) return json({ skip: "done" });
   // 직원이 이 방에서 직접 답한 적이 있으면 (🤖·배달K 자동 안내 말고) AI는 빠짐 (사장님 12/2)
-  const staffMsg = msgs.filter((m: any) => m.side === "store" && (m.img || !/^(🤖|📩|📋|🍳|🚚|💁|🛵|빨통 배달 위치 확인|문의를 종료)/.test(m.text))).pop();
+  const staffMsg = msgs.filter((m: any) => m.side === "store" && (m.img || !/^(🤖|🔔|📞|📩|📋|🍳|🚚|💁|🛵|빨통 배달 위치 확인|문의를 종료)/.test(m.text))).pop();
   if (!dk.test && staffMsg) return json({ skip: "staff" });
 
+  // 📞 손님이 보낸 필리핀 번호는 주문 메모에 저장 (기사님이 보게)
+  const ph = (last.text.match(/(\+?63[\s.-]?9|09)\d{2}[\s.-]?\d{3}[\s.-]?\d{4}/) || [])[0];
   let orderText = kind === "questions" ? "This is a DeliveryK inquiry (no order yet)." : `DeliveryK order #${ref} (not found in the store app).`;
   if (kind === "orders") {
     const { data: o } = await sb.rpc("dk_find_order", { p_dk: ref });
-    if (o && o.id) orderText = `DeliveryK order #${ref}\n` + orderSummary(o);
+    if (o && o.id) {
+      orderText = `DeliveryK order #${ref}\n` + orderSummary(o);
+      if (ph && !dk.test && !String(o.memo || "").includes(ph)) {
+        await sb.from("orders").update({ memo: `${o.memo || ""} / 📞 손님 필리핀 번호 ${ph}`.replace(/^ \/ /, ""), updated_at: new Date().toISOString() }).eq("id", o.id);
+        orderText += `\nThe customer just sent their Philippine number ${ph}; it was saved for the rider.`;
+      }
+    }
   }
   const convo = msgs.map((m: any) => `${m.side === "cust" ? "CUSTOMER" : "STORE"}: ${m.img ? "[photo]" : m.text}${m.tr && m.tr !== m.text ? ` (translation: ${m.tr})` : ""}`).join("\n");
   const dkNotes = st?.ai_dk_notes ? `\nDeliveryK notes from the owner: ${st.ai_dk_notes}` : "\nDeliveryK notes from the owner: (none)";

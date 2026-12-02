@@ -53,6 +53,14 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       await log({ lastPush: Date.now(), lastPushNo: msg.dk, lastPushOk: !!msg.ok, lastPushErr: msg.error || "", pushCount: (stat.pushCount || 0) + (msg.ok ? 1 : 0) });
       return { ok: true };
     }
+    if(msg.type === "outboxTake"){   // 📤 배달K 채팅으로 보낼 자동 안내 가져오기
+      const items = await rpc("dk_outbox_take", { p_key: key });
+      return { ok: true, items: items || [] };
+    }
+    if(msg.type === "outboxDone"){
+      await rpc("dk_outbox_done", { p_key: key, p_id: msg.id, p_ok: !!msg.ok, p_error: msg.error || null });
+      return { ok: true };
+    }
     if(msg.type === "aiReply"){   // 🤖 빨통 서버 AI 에게 답장 받기 (보내기는 chatbot.js)
       const r = await fetch(`${PT_DK.SUPABASE_URL}/functions/v1/chat-ai`, {
         method: "POST",

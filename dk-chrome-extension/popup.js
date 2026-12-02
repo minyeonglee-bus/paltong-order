@@ -11,6 +11,7 @@ async function paint(){
   ];
   lines.push(`🤖 AI 답장: ${stat.botCheck ? (stat.botOn ? "켜짐" : "꺼짐 (관리자 ⚙ 설정에서 켜기)") : "확인 전"} · 보낸 답장 ${stat.botCount || 0}건`);
   if(stat.botLastRef) lines.push(`　마지막: #${stat.botLastRef} ${stat.botLastName || ""} · ${stat.botLastResult || ""}${stat.botLast ? " (" + ago(stat.botLast) + ")" : ""}`);
+  lines.push(`🔔 자동 안내 보냄: ${stat.outCount || 0}건${stat.outLastRef ? ` · 마지막 #${stat.outLastRef} ${stat.outLastResult || ""} (${ago(stat.outLast)})` : ""}`);
   if(stat.lastError) lines.push(`<span class="err">⚠️ 오류 (${ago(stat.lastErrorAt)}): ${stat.lastError === "no_key" ? "연결 키를 넣어 주세요" : /bad_key/.test(stat.lastError) ? "연결 키가 틀렸어요 — 관리자 화면에서 다시 복사" : stat.lastError}</span>`);
   $("stat").innerHTML = lines.join("<br>");
 }

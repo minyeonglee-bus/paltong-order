@@ -1,4 +1,4 @@
-// 🤖 빨통 DK 연결 1.4.2 — 배달K 채팅·문의 AI 자동 답장 (사장님 12/2)
+// 🤖 빨통 DK 연결 1.5.0 — 배달K 채팅·문의 AI 자동 답장 (사장님 12/2)
 // 직원이 보는 배달K 주문 화면은 그대로 두고, 안 보이는 창(iframe)에서:
 //   채팅 목록에 새 손님 메시지 → 30초 기다림(직원이 먼저 답하면 넘어감) → 그 방을 목록에서 눌러 열기
 //   → 방 제목의 번호·손님 이름이 맞는지 확인 (주소로 바로 열면 다른 손님 방이 열리는 배달K 문제가 있어서)
@@ -10,7 +10,7 @@
   const T = el => (el && el.textContent || "").replace(/\s+/g, " ").trim();
   const wait = ms => new Promise(r => setTimeout(r, ms));
   async function waitFor(fn, ms){ const end = Date.now() + ms; while(Date.now() < end){ let v = null; try{ v = fn(); }catch(e){} if(v) return v; await wait(300); } return null; }
-  const AUTO_RE = /^(🤖|📩|📋|🍳|🚚|💁|🛵|🗺️|빨통 배달 위치 확인|Image has been sent)/;   // 우리 AI · 배달K 자동 안내 · 우리 추적 링크
+  const AUTO_RE = /^(🤖|🔔|📞|📩|📋|🍳|🚚|💁|🛵|🗺️|빨통 배달 위치 확인|Image has been sent)/;   // 우리 AI · 배달K 자동 안내 · 우리 추적 링크
 
   const rowInfo = r => ({
     ref: T(r.querySelector(".chat-reference")).replace(/\D/g, ""),
@@ -58,28 +58,53 @@
     return ok ? "sent" : "not_confirmed";
   }
 
-  // 'retry' = 다음 바퀴에 다시 · 'done' = 이 메시지는 끝
-  async function handleRoom(x){
+  // 안 보이는 창에서 채팅 목록을 눌러 그 방을 엶 → { f, page } 또는 null (주소로 바로 열면 다른 방이 열리는 배달K 문제 때문에 항상 목록 클릭)
+  async function openRoom(ref){
     const f = document.createElement("iframe");
     f.style.cssText = "position:fixed;left:-5000px;top:0;width:420px;height:900px;border:0;visibility:hidden";
     f.src = "/order";
     document.body.appendChild(f);
+    const d0 = await waitFor(() => { const d = f.contentDocument; return d && d.querySelector("ion-item.chat-row") ? d : null; }, 25000);
+    if(!d0) return { f, page: null };
+    const seg = [...d0.querySelectorAll("ion-segment-button")].find(b => /^(채팅|chat)/i.test(T(b)));
+    if(seg){ seg.click(); await wait(800); }
+    const row = [...d0.querySelectorAll("ion-item.chat-row")].find(r => rowInfo(r).ref === ref);
+    if(!row) return { f, page: null };
+    row.click();
+    const re = new RegExp(`/(questions|orders)/${ref}$`);
+    const page = await waitFor(() => {
+      if(!re.test(f.contentWindow.location.pathname)) return null;
+      const p = chatPage(f.contentDocument);
+      return p && T(p.querySelector("ion-title")).includes(ref) ? p : null;
+    }, 20000);
+    if(page) await wait(2000);   // 메시지 다 불러올 때까지
+    return { f, page };
+  }
+
+  // 📤 웹 자동 안내(접수·조리·기사·배송·도착·필리핀 번호 요청 등)를 배달K 주문 채팅으로 (사장님 12/3)
+  async function sendOutbox(){
+    const r = await chrome.runtime.sendMessage({ type: "outboxTake" }).catch(() => null);
+    const items = (r && r.ok && r.items) || [];
+    for(const it of items){
+      let ok = false, err = "";
+      const { f, page } = await openRoom(String(it.ref));
+      try{
+        if(!page) err = "no_room";
+        else if(/님이 나갔습니다|종료된 채팅입니다/.test(T(page))) { ok = true; err = "closed"; }
+        else { const res = await sendText(f, it.body); ok = res === "sent"; err = ok ? "" : res; }
+      }catch(e){ err = String(e && e.message || e); }
+      finally{ f.remove(); }
+      await chrome.runtime.sendMessage({ type: "outboxDone", id: it.id, ok, error: err || null }).catch(() => {});
+      const { stat: s0 = {} } = await chrome.storage.local.get("stat");
+      await stat({ outLast: Date.now(), outLastRef: it.ref, outLastResult: ok ? (err || "sent") : err, outCount: (s0.outCount || 0) + (ok && !err ? 1 : 0) });
+    }
+  }
+
+  // 'retry' = 다음 바퀴에 다시 · 'done' = 이 메시지는 끝
+  async function handleRoom(x){
+    const { f, page } = await openRoom(x.ref);
     try{
-      const d0 = await waitFor(() => { const d = f.contentDocument; return d && d.querySelector("ion-item.chat-row") ? d : null; }, 25000);
-      if(!d0) return "retry";
-      const seg = [...d0.querySelectorAll("ion-segment-button")].find(b => /^(채팅|chat)/i.test(T(b)));
-      if(seg){ seg.click(); await wait(800); }
-      const row = [...d0.querySelectorAll("ion-item.chat-row")].find(r => rowInfo(r).ref === x.ref);
-      if(!row) return "retry";
-      row.click();
-      const re = new RegExp(`/(questions|orders)/${x.ref}$`);
-      const page = await waitFor(() => {
-        if(!re.test(f.contentWindow.location.pathname)) return null;
-        const p = chatPage(f.contentDocument);
-        return p && T(p.querySelector("ion-title")).includes(x.ref) ? p : null;
-      }, 20000);
       if(!page) return "retry";
-      await wait(2000);   // 메시지 다 불러올 때까지
       // 🛡 안전장치: 방 제목이 "번호 손님이름" 이어야 보냄 (옆 칸 대화상대는 배달K 닉네임이라 이름이 다를 수 있음)
       const title = T(page.querySelector("ion-title"));
       if(x.name && !title.includes(x.name)){ await stat({ botLastRef: x.ref, botLastResult: "wrong_room" }); return "done"; }
@@ -109,6 +134,7 @@
     if(!lease || !lease.ok) return;   // 배달K 탭이 여러 개면 한 탭만
     busy = true;
     try{
+      await sendOutbox();
       const rows = [...document.querySelectorAll("ion-item.chat-row")].map(rowInfo)
         .filter(x => x.ref && (x.kind === "questions" || x.kind === "orders") && x.name !== "종료된 채팅입니다");
       if(!rows.length) return;
