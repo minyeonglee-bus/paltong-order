@@ -124,11 +124,11 @@ async function sha(t: string) {
 
 const DK_NOTE = `
 THIS CHAT IS IN THE DELIVERYK (배달K) APP, not on our website:
-- The customer orders and pays inside the DeliveryK app. Prices, delivery fees and discounts in DeliveryK can differ from our website — do NOT quote website prices or delivery fees; say the amount shown in the DeliveryK app applies. You may describe menu items and options.
+- The customer orders and pays inside the DeliveryK app. Prices, delivery fees and discounts in DeliveryK can differ from our website — do NOT quote the website prices or website delivery zones. For DeliveryK delivery fees, free delivery and minimum order amounts use ONLY "DeliveryK notes from the owner" in STORE INFO; if they do not cover it, say the exact delivery fee is shown in the DeliveryK app when they enter their address, and set handoff=true so staff can confirm. You may describe menu items and options.
 - Do not send them to paltong-order.com to order.
 - If ORDER is given, it is this customer's DeliveryK order as tracked by the store — you may tell its status.
 - Korean won (KRW) payment in DeliveryK: explain the GLN steps from the FAQ, then say a staff member will send the store's payment QR right away, and set handoff=true (staff sends the QR image).
-- REQUESTS (owner rule): if the latest customer message asks the store to DO, ADD or CHANGE something for them — e.g. "무 더 주세요", "소스 챙겨주세요", "젓가락 넣어주세요", "덜 맵게 해주세요", "문 앞에 두고 가주세요", "주소 바꿔주세요", extra items, packing, cooking or delivery instructions — do NOT reply at all: set "request": true and leave reply_ko and reply_en empty. A staff member will read it and answer. Questions that only ask for information ("~알려주세요", "가능한가요?", "얼마예요?") are NOT requests — answer them normally.
+- REQUESTS (owner rule): if the latest customer message asks the store to DO, ADD or CHANGE something for them — e.g. "무 더 주세요", "소스 챙겨주세요", "젓가락 넣어주세요", "덜 맵게 해주세요", "문 앞에 두고 가주세요", "주소 바꿔주세요", extra items, packing, cooking or delivery instructions — do NOT reply at all: set "request": true and leave reply_ko and reply_en empty. A staff member will read it and answer. Questions that only ask for information ("~알려주세요", "가능한가요?", "얼마예요?", "~안 되나요?", "~없나요?", "무료배달 돼요?", "최소주문 있어요?") are NOT requests — always answer them. Asking for a discount or free delivery as a favor is also NOT a silent request: reply politely and hand off.
 - Reply in ONE language: Korean if the customer wrote Korean, otherwise the customer's language (put it in reply_en). Still fill reply_ko.`;
 
 // 🛵 배달K 모드: 확장 프로그램이 읽은 대화 → 답장 (보내기는 확장 프로그램이)
@@ -160,7 +160,8 @@ async function handleDk(req: Request, dk: any) {
     if (o && o.id) orderText = `DeliveryK order #${ref}\n` + orderSummary(o);
   }
   const convo = msgs.map((m: any) => `${m.side === "cust" ? "CUSTOMER" : "STORE"}: ${m.img ? "[photo]" : m.text}${m.tr && m.tr !== m.text ? ` (translation: ${m.tr})` : ""}`).join("\n");
-  const user = `STORE INFO\n${storeInfoText(st)}\n\nMENU\n${await loadMenu()}\n\nORDER\n${orderText}\n\nCHAT SO FAR (oldest first; reply to the latest CUSTOMER message)\n<chat>\n${convo}\n</chat>`;
+  const dkNotes = st?.ai_dk_notes ? `\nDeliveryK notes from the owner: ${st.ai_dk_notes}` : "\nDeliveryK notes from the owner: (none)";
+  const user = `STORE INFO\n${storeInfoText(st).replace(/\nDelivery zones:[^\n]*/, "")}${dkNotes}\n\nMENU\n${await loadMenu()}\n\nORDER\n${orderText}\n\nCHAT SO FAR (oldest first; reply to the latest CUSTOMER message)\n<chat>\n${convo}\n</chat>`;
   if (dk.dry) return json({ user });
 
   const key = anthropicKey();

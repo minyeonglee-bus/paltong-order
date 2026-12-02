@@ -16,3 +16,5 @@ create table if not exists public.ai_dk_state (
 alter table public.ai_dk_state enable row level security;
 drop policy if exists "admin reads ai dk state" on public.ai_dk_state;
 create policy "admin reads ai dk state" on public.ai_dk_state for select to authenticated using (public.is_admin());
+-- 배달K AI 답장용 사장님 메모 (배달K 배달비·최소주문 등)
+alter table public.shop_settings add column if not exists ai_dk_notes text;

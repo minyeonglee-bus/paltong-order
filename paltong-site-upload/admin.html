@@ -2606,7 +2606,8 @@ function renderSettingsView(){
       <button class="chip" id="qrAdd">+ 답장 추가</button>
       ${"ai_chat_enabled" in st ? `<h4 style="margin:14px 0 6px">🤖 AI 자동 응대 <span class="hint">— 주문 사이트 채팅</span></h4>
       <label class="cp-row" style="margin-bottom:8px"><input type="checkbox" data-set="ai_chat_enabled" ${st.ai_chat_enabled ? "checked" : ""}><span><b>AI가 손님 채팅에 자동으로 답장</b></span></label>
-      ${"ai_dk_enabled" in st ? `<label class="cp-row" style="margin-bottom:8px"><input type="checkbox" data-set="ai_dk_enabled" ${st.ai_dk_enabled ? "checked" : ""}><span><b>배달K 채팅·문의에도 AI 자동 답장</b> <span class="hint">(매장 컴퓨터 DK 연결 1.4 이상)</span></span></label>` : ""}
+      ${"ai_dk_enabled" in st ? `<label class="cp-row" style="margin-bottom:8px"><input type="checkbox" data-set="ai_dk_enabled" ${st.ai_dk_enabled ? "checked" : ""}><span><b>배달K 채팅·문의에도 AI 자동 답장</b> <span class="hint">(매장 컴퓨터 DK 연결 1.4 이상)</span></span></label>
+      <div class="field" style="margin-bottom:10px"><label>배달K 안내 메모 — 배달K 배달비·무료배달·최소주문 등 (AI가 배달K 손님에게 이것만 보고 답해요)</label><textarea class="note-in" data-set="ai_dk_notes" rows="3" placeholder="예: 말라테·에르미타 무료배달 / BGC 배달비 250페소, 최소주문 1,500페소 / 마카티 150페소, 1,500페소 이상 무료">${esc(st.ai_dk_notes || "")}</textarea></div>` : ""}
       <p class="hint" style="margin:0 0 6px">메뉴·가격·품절·영업·배달비·결제(한화 GLN 포함)·주문 상태는 AI가 바로 답해요 (🤖 표시). 주문 변경·취소·환불·불만·모르는 것은 "직원에게 전달했어요"라고 답하고 직원 폰에 알림 → 그 채팅은 2시간 AI 멈춤. 직원이 채팅에 직접 쓰면 30분 AI 멈춤.</p>
       <div class="field" style="margin-bottom:10px"><label>AI가 알아야 할 추가 안내 (선택 · 예: 오늘 치킨무 품절, 비 와서 배달 30분 더 걸려요)</label><textarea class="note-in" data-set="ai_chat_notes" rows="2">${esc(st.ai_chat_notes || "")}</textarea></div>` : ""}
       ${"store_phone" in st ? `<h4 style="margin:14px 0 6px">🙋 메시지 끝 담당 정보 <span class="hint">— 손님 채팅 메시지마다 자동으로 붙어요</span></h4>
