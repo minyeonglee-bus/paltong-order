@@ -18,17 +18,44 @@ begin
 end $$;
 grant execute on function public.dk_chat_unanswered(text, text, text, text) to anon, authenticated;
 
+-- 12/3 수정: 1.5.1 이상(last_bot_at 15초마다)은 3분, 그 전 버전(5분 ping = last_seen)은 12분 기준 — 계속 끊김 알림 오던 문제
+-- (배달K 상태 변경 실패 알림 부분은 DB에서 따로 추가된 것 그대로 유지)
 create or replace function public.dk_link_watch() returns void
 language plpgsql security definer set search_path = public as $$
-declare c public.dk_inbox_cfg;
+declare c public.dk_inbox_cfg; v_last timestamptz; v_limit interval; r record;
 begin
   select * into c from public.dk_inbox_cfg where id = 1;
-  if c.last_bot_at is null or c.last_bot_at > now() - interval '3 minutes' then return; end if;
-  if c.link_alerted_at is not null and c.link_alerted_at > c.last_bot_at then return; end if;   -- 이번 끊김은 이미 알림
-  update public.dk_inbox_cfg set link_alerted_at = now() where id = 1;
-  begin
-    perform public.push_send('🔌 배달K 연결 끊김 · DeliveryK link down',
-      '매장 PC 크롬의 배달K 탭·컴퓨터를 확인하고, 배달K 채팅은 직접 답해 주세요 · Check the store PC / DeliveryK tab and answer DK chats yourself',
-      'dklink', 'msg');
-  exception when others then null; end;
+  if c.last_bot_at is not null and c.last_bot_at > now() - interval '1 day' then
+    v_last := c.last_bot_at; v_limit := interval '3 minutes';
+  else
+    v_last := c.last_seen; v_limit := interval '12 minutes';
+  end if;
+  if v_last is not null and v_last < now() - v_limit
+     and (c.link_alerted_at is null or c.link_alerted_at < v_last) then
+    update public.dk_inbox_cfg set link_alerted_at = now() where id = 1;
+    begin
+      perform public.push_send('🔌 배달K 연결 끊김 · DeliveryK link down',
+        '마지막 연결 ' || to_char(v_last at time zone 'Asia/Manila', 'HH24:MI') ||
+        ' — 매장 PC 크롬의 배달K 탭·컴퓨터를 확인하세요. 그동안 배달K 상태·채팅은 직접 바꿔 주세요 · Check the store PC / DeliveryK tab; update DK status & chats by hand',
+        'dklink', 'msg');
+    exception when others then null; end;
+  end if;
+
+  -- delayed push-failure alerts
+  for r in
+    select s.dk_id, o.order_no, s.push_error, s.dk_level, public.dk_target_level(o, s.pickup) tgt
+      from public.dk_order_sync s join public.orders o on o.id = s.order_id
+     where s.push_error is not null and s.push_tried_at < now() - interval '3 minutes'
+       and s.push_tried_at > now() - interval '6 hours'
+       and not s.dk_gone and coalesce(s.alerted, '') not like '%push%'
+       and o.status <> 'cancelled'
+  loop
+    if r.tgt is not null and coalesce(r.dk_level, 0) < r.tgt then
+      begin perform public.push_send('⚠️ 배달K 상태 변경 실패 #' || r.dk_id,
+        'DK-' || r.order_no || ' — 배달K에서 직접 상태를 바꿔 주세요 · Please change it in DeliveryK (' || coalesce(r.push_error, '') || ')',
+        'dkp-' || r.dk_id, 'order');
+      exception when others then null; end;
+      update public.dk_order_sync set alerted = coalesce(alerted, '') || ' push' where dk_id = r.dk_id;
+    end if;
+  end loop;
 end $$;
