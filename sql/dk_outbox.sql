@@ -77,6 +77,7 @@ declare v_key text;
 begin
   select key into v_key from public.dk_inbox_cfg where id = 1;
   if v_key is null or p_key is distinct from v_key then raise exception 'bad_key'; end if;
+  update public.dk_inbox_cfg set last_bot_at = now() where id = 1;   -- 🔌 연결 확인 (dk_chat_watch.sql)
   return (
     with t as (
       select id from public.dk_outbox

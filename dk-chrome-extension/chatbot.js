@@ -1,4 +1,4 @@
-// 🤖 빨통 DK 연결 1.5.0 — 배달K 채팅·문의 AI 자동 답장 (사장님 12/2)
+// 🤖 빨통 DK 연결 1.5.1 — 배달K 채팅·문의 AI 자동 답장 (사장님 12/2)
 // 직원이 보는 배달K 주문 화면은 그대로 두고, 안 보이는 창(iframe)에서:
 //   채팅 목록에 새 손님 메시지 → 30초 기다림(직원이 먼저 답하면 넘어감) → 그 방을 목록에서 눌러 열기
 //   → 방 제목의 번호·손님 이름이 맞는지 확인 (주소로 바로 열면 다른 손님 방이 열리는 배달K 문제가 있어서)
@@ -129,28 +129,53 @@
   let busy = false, disabledUntil = 0;
   async function cycle(){
     if(!chrome.runtime || !chrome.runtime.id){ clearInterval(timer); return; }   // 확장 프로그램을 새로 고치면 옛 스크립트는 멈춤
-    if(busy || !/^\/(order|chats)/.test(location.pathname) || Date.now() < disabledUntil) return;   // 주문 화면이나 채팅방을 보고 있어도 동작
+    if(busy || !/^\/(order|chats)/.test(location.pathname)) return;   // 주문 화면이나 채팅방을 보고 있어도 동작
     const lease = await chrome.runtime.sendMessage({ type: "botLease" }).catch(() => null);
     if(!lease || !lease.ok) return;   // 배달K 탭이 여러 개면 한 탭만
     busy = true;
     try{
-      await sendOutbox();
+      await sendOutbox();   // 🔔 자동 안내 (+ 서버에 "연결됨" 표시)
       const rows = [...document.querySelectorAll("ion-item.chat-row")].map(rowInfo)
         .filter(x => x.ref && (x.kind === "questions" || x.kind === "orders") && x.name !== "종료된 채팅입니다");
       if(!rows.length) return;
-      const bot = await load(); bot.sig = bot.sig || {}; bot.first = bot.first || {};
-      if(!bot.init){ for(const x of rows) bot.sig[x.ref] = sigOf(x); bot.init = Date.now(); await save(bot); return; }   // 처음엔 지금까지 대화는 건너뜀
+      const bot = await load(); bot.sig = bot.sig || {}; bot.first = bot.first || {}; bot.watch = bot.watch || {};
+      if(!bot.init){ for(const x of rows){ bot.sig[x.ref] = sigOf(x); bot.watch[x.ref] = { s: sigOf(x), at: Date.now(), done: true }; } bot.init = Date.now(); await save(bot); return; }   // 처음엔 지금까지 대화는 건너뜀
+      // ⏱ 손님 메시지가 2분 넘게 그대로면 직원 폰에 알림 (사장님 12/3)
+      if(!bot.watchInit){ for(const x of rows) bot.watch[x.ref] = { s: sigOf(x), at: Date.now(), done: true }; bot.watchInit = Date.now(); }   // 업데이트 전 대화는 알림 안 함
       for(const x of rows.slice(0, 20)){
+        const s = sigOf(x), w = bot.watch[x.ref];
+        if(AUTO_RE.test(x.prev) || CLOSED_RE.test(x.prev)){ bot.watch[x.ref] = { s, at: Date.now(), done: true }; continue; }
+        if(!w || w.s !== s) bot.watch[x.ref] = { s, at: Date.now(), done: false };
+      }
+      let acted = false;
+      if(Date.now() >= disabledUntil) for(const x of rows.slice(0, 20)){
         const s = sigOf(x);
         if(bot.sig[x.ref] === s) continue;
         if(AUTO_RE.test(x.prev) || CLOSED_RE.test(x.prev)){ bot.sig[x.ref] = s; delete bot.first[x.ref]; continue; }
         if(!bot.first[x.ref] || bot.first[x.ref].s !== s){ bot.first[x.ref] = { s, at: Date.now() }; continue; }
         if(Date.now() - bot.first[x.ref].at < WAIT_NEW_MS) continue;
+        acted = true;
         const res = await handleRoom(x);
         if(res !== "retry"){ bot.sig[x.ref] = s; delete bot.first[x.ref]; }
         else if((bot.first[x.ref].tries = (bot.first[x.ref].tries || 0) + 1) >= 4){ bot.sig[x.ref] = s; delete bot.first[x.ref]; }
         break;   // 한 바퀴에 한 방만
       }
+      if(!acted){
+        const due = rows.slice(0, 20).find(x => { const w = bot.watch[x.ref]; return w && !w.done && w.s === sigOf(x) && Date.now() - w.at > 120000; });
+        if(due){
+          bot.watch[due.ref].done = true;
+          const { f, page } = await openRoom(due.ref);
+          try{
+            const ms = page ? readMsgs(chatPage(f.contentDocument)).filter(m => !CLOSED_RE.test(m.text)) : [];
+            const l = ms[ms.length - 1];
+            if(page && l && l.side === "cust" && !/님이 나갔습니다|종료된 채팅입니다/.test(T(page))){
+              await chrome.runtime.sendMessage({ type: "unanswered", ref: due.ref, name: due.name, text: l.img ? "[사진]" : l.text }).catch(() => {});
+              await stat({ waitLast: Date.now(), waitLastRef: due.ref });
+            }
+          }finally{ f.remove(); }
+        }
+      }
+      for(const k of Object.keys(bot.watch)) if(Date.now() - bot.watch[k].at > 864e5) delete bot.watch[k];
       const keys = Object.keys(bot.sig); if(keys.length > 400) for(const k of keys.slice(0, keys.length - 400)) delete bot.sig[k];
       await save(bot);
     }catch(e){ await stat({ botLastResult: "error: " + String(e && e.message || e) }); }

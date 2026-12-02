@@ -57,6 +57,10 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       const items = await rpc("dk_outbox_take", { p_key: key });
       return { ok: true, items: items || [] };
     }
+    if(msg.type === "unanswered"){   // ⏱ 2분째 답 없음 → 직원 폰 알림
+      await rpc("dk_chat_unanswered", { p_key: key, p_ref: msg.ref, p_name: msg.name || null, p_text: msg.text || null });
+      return { ok: true };
+    }
     if(msg.type === "outboxDone"){
       await rpc("dk_outbox_done", { p_key: key, p_id: msg.id, p_ok: !!msg.ok, p_error: msg.error || null });
       return { ok: true };
