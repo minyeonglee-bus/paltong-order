@@ -24,7 +24,11 @@ const DICT = [
   ["주문 불러오기 실패 — 인터넷 연결 확인", "Couldn't load orders — check the internet connection"],
 
   // ---- 필터 · 상태 ----
-  ["주문대기", "New"], ["주문확인", "Accepted"], ["입금확인", "Payment check"], ["조리중", "Cooking"], ["배송중", "Delivering"], ["완료", "Done"],
+  ["주문대기", "New"], ["주문확인", "Accepted"], ["입금확인", "Payment check"], ["조리완료", "Food ready"], ["조리중", "Cooking"], ["배송중", "Delivering"], ["완료", "Done"],
+  // ---- 12/2 주문 흐름 v2 ----
+  ["💳 입금 요청 보내기", "💳 Send payment request"], ["✔ 입금 확인 → 조리 시작", "✔ Payment OK → start cooking"], ["🛵 배송 출발", "🛵 Out for delivery"],
+  ["🙋 메시지 끝 담당 정보", "🙋 Contact line on messages"], ["— 손님 채팅 메시지마다 자동으로 붙어요", "— added to every customer chat message"],
+  ["가게 대표 번호 (비우면 번호 없이 직원 이름만)", "Store number (empty = staff name only)"],
   ["처리 필요", "Needs action"], ["접수됨", "Accepted"], ["조리·입금 대기", "Cooking·awaiting payment"], ["조리·배달 중", "Cooking·delivering"],
   ["완료·취소", "Done·cancelled"], ["전체", "All"], ["해당하는 주문이 없습니다", "No orders here"],
   ["주문 확인 중", "Checking order"], ["주문 접수", "Order accepted"], ["조리 중·입금 대기", "Cooking · awaiting payment"], ["결제 확인 중", "Verifying payment"],
