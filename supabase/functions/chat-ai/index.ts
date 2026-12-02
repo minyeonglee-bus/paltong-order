@@ -138,7 +138,10 @@ Deno.serve(async (req) => {
 
   if (dry) return json({ model: MODEL, system: SYSTEM, user });
 
-  const key = Deno.env.get("ANTHROPIC_API_KEY");
+  // ANTHROPIC_API_KEY 값이 진짜 키(sk-ant-)가 아니면, 값이 sk-ant- 로 시작하는 다른 비밀값을 씀 (12/2 이름이 어긋나게 저장된 경우 대비)
+  const envKey = (Deno.env.get("ANTHROPIC_API_KEY") || "").trim();
+  const key = /^sk-ant-/.test(envKey) ? envKey
+    : (Object.values(Deno.env.toObject()).map((v) => String(v).trim()).find((v) => /^sk-ant-/.test(v)) || "");
   if (!key) { await log({ thread_id, msg_id, action: "error", reason: "ANTHROPIC_API_KEY missing" }); return json({ error: "no key" }, 500); }
 
   try {
