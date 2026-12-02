@@ -77,10 +77,116 @@ async function callClaude(key: string, system: string, user: string) {
   return { out: JSON.parse(m[0]), usage: d.usage || {} };
 }
 
+async function loadMenu() {
+  const [{ data: mc }, { data: ms }] = await Promise.all([
+    sb.from("menu_config").select("data").limit(1).maybeSingle(),
+    sb.from("menu_status").select("item_id, sold_out, sale_price"),
+  ]);
+  const status: Record<string, any> = {}; for (const r of ms || []) status[r.item_id] = r;
+  return menuText(mc?.data || [], status);
+}
+function storeInfoText(st: any) {
+  // FAQ 는 한국어 원문 + 영어 둘 다 (한국 손님에게는 사장님 문구 그대로)
+  const faq = (st?.chat_faq || []).map((f: any) => `Q: ${f.q}${f.q_en ? " / " + f.q_en : ""}\nA (Korean): ${f.a}${f.a_en ? `\nA (English): ${f.a_en}` : ""}`).join("\n\n");
+  return [
+    `Now (Manila): ${manila(new Date().toISOString())}`,
+    `Store is ${st?.store_open === false ? "CLOSED right now" + (st?.store_closed_msg ? ` (${st.store_closed_msg})` : "") : "OPEN now"} · normally open 24 hours (no new orders 7:50–8:00 AM for daily closing)`,
+    `Address: ${st?.store_addr || "Malate, Manila"} · Call/SMS ${st?.store_phone || "0947 547 5177"} · KakaoTalk paltongmalate · Viber/WhatsApp 0995 155 0156`,
+    `Payments: ${PAYMENTS}`,
+    `Delivery zones: ${(st?.delivery_zones || []).map((z: any) => `${z.name}: ${z.fee ? "₱" + z.fee : "free"}${z.free_over ? ` (free over ₱${z.free_over})` : ""}`).join(" | ")}. Other areas: fee calculated by distance on the order page (Lalamove/Grab possible).`,
+    `Usual time: about ${st?.default_eta || 40} min`,
+    st?.ai_chat_notes ? `Owner notes: ${st.ai_chat_notes}` : "",
+    `FAQ:\n${faq}`,
+  ].filter(Boolean).join("\n");
+}
+// ANTHROPIC_API_KEY 값이 진짜 키(sk-ant-)가 아니면, 값이 sk-ant- 로 시작하는 다른 비밀값을 씀 (12/2 이름이 어긋나게 저장된 경우 대비)
+function anthropicKey() {
+  const envKey = (Deno.env.get("ANTHROPIC_API_KEY") || "").trim();
+  return /^sk-ant-/.test(envKey) ? envKey
+    : (Object.values(Deno.env.toObject()).map((v) => String(v).trim()).find((v) => /^sk-ant-/.test(v)) || "");
+}
+function orderSummary(o: any) {
+  const code = `${o.order_prefix || "W"}-${o.order_no}`;
+  return [
+    `Order ${code} (${o.order_type === "pickup" ? "pickup" : "delivery"}), placed ${manila(o.created_at)}${o.scheduled_at ? `, scheduled for ${manila(o.scheduled_at)}` : ""}`,
+    `Status: ${stage(o)}`,
+    `Items: ${(o.items || []).map((l: any) => `${l.en || l.name} x${l.qty}`).join(", ")}`,
+    `Total: ₱${o.total ?? "not set yet"}${o.delivery_fee != null ? ` (delivery fee ₱${o.delivery_fee})` : ""} · payment: ${o.payment}${o.paid_total != null && o.payment !== "cash" ? " (paid)" : ""}`,
+    o.eta_min ? `Estimated time: about ${o.eta_min} min after confirmation` : "",
+    o.tracking_url ? "A tracking link exists for this order." : "",
+  ].filter(Boolean).join("\n");
+}
+const HANGUL = /[가-힣]/;
+async function sha(t: string) {
+  const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(t));
+  return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("").slice(0, 32);
+}
+
+const DK_NOTE = `
+THIS CHAT IS IN THE DELIVERYK (배달K) APP, not on our website:
+- The customer orders and pays inside the DeliveryK app. Prices, delivery fees and discounts in DeliveryK can differ from our website — do NOT quote website prices or delivery fees; say the amount shown in the DeliveryK app applies. You may describe menu items and options.
+- Do not send them to paltong-order.com to order.
+- If ORDER is given, it is this customer's DeliveryK order as tracked by the store — you may tell its status.
+- Korean won (KRW) payment in DeliveryK: explain the GLN steps from the FAQ, then say a staff member will send the store's payment QR right away, and set handoff=true (staff sends the QR image).
+- Reply in ONE language: Korean if the customer wrote Korean, otherwise the customer's language (put it in reply_en). Still fill reply_ko.`;
+
+// 🛵 배달K 모드: 확장 프로그램이 읽은 대화 → 답장 (보내기는 확장 프로그램이)
+async function handleDk(req: Request, dk: any) {
+  const { data: cfg } = await sb.from("dk_inbox_cfg").select("key").eq("id", 1).single();
+  if (!cfg?.key || req.headers.get("x-dk-key") !== cfg.key) return json({ error: "forbidden" }, 403);
+  const { data: st } = await sb.from("shop_settings").select("*").eq("id", 1).single();
+  if (!st?.ai_dk_enabled && !dk.test) return json({ disabled: true });
+
+  const ref = String(dk.ref || "").replace(/\D/g, "");
+  const kind = dk.kind === "orders" ? "orders" : "questions";
+  const msgs = (Array.isArray(dk.messages) ? dk.messages : []).slice(-16)
+    .map((m: any) => ({ side: m.side === "store" ? "store" : "cust", text: String(m.text || "").slice(0, 600), tr: String(m.tr || "").slice(0, 600), img: !!m.img }));
+  const last = msgs[msgs.length - 1];
+  if (!ref || !last || last.side !== "cust") return json({ skip: "not customer" });
+  if (last.img || !last.text.trim()) return json({ skip: "photo" });
+
+  const sig = await sha(`${ref}|${msgs.filter((m: any) => m.side === "cust").length}|${last.text}`);
+  const { data: state } = await sb.from("ai_dk_state").select("*").eq("ref", ref).maybeSingle();
+  if (!dk.test && state?.paused_until && new Date(state.paused_until) > new Date()) return json({ skip: "paused" });
+  if (!dk.test && state?.last_sig === sig) return json({ skip: "done" });
+
+  let orderText = kind === "questions" ? "This is a DeliveryK inquiry (no order yet)." : `DeliveryK order #${ref} (not found in the store app).`;
+  if (kind === "orders") {
+    const { data: o } = await sb.rpc("dk_find_order", { p_dk: ref });
+    if (o && o.id) orderText = `DeliveryK order #${ref}\n` + orderSummary(o);
+  }
+  const convo = msgs.map((m: any) => `${m.side === "cust" ? "CUSTOMER" : "STORE"}: ${m.img ? "[photo]" : m.text}${m.tr && m.tr !== m.text ? ` (translation: ${m.tr})` : ""}`).join("\n");
+  const user = `STORE INFO\n${storeInfoText(st)}\n\nMENU\n${await loadMenu()}\n\nORDER\n${orderText}\n\nCHAT SO FAR (oldest first; reply to the latest CUSTOMER message)\n<chat>\n${convo}\n</chat>`;
+  if (dk.dry) return json({ user });
+
+  const key = anthropicKey();
+  if (!key) return json({ error: "no key" }, 500);
+  try {
+    const { out, usage } = await callClaude(key, SYSTEM + "\n" + DK_NOTE, user);
+    const ko = String(out.reply_ko || out.reply || "").trim(), other = String(out.reply_en || "").trim();
+    const reply = HANGUL.test(last.text) || !other ? ko : other;
+    if (!reply) throw new Error("empty reply");
+    const handoff = !!out.handoff;
+    if (!dk.test) {
+      await sb.from("ai_dk_state").upsert({ ref, last_sig: sig, replied_at: new Date().toISOString(),
+        paused_until: handoff ? new Date(Date.now() + 2 * 3600e3).toISOString() : state?.paused_until ?? null, updated_at: new Date().toISOString() });
+      if (handoff) {
+        try { await sb.rpc("push_send", { p_title: "🙋 배달K 채팅 — 직원 확인 필요", p_body: `#${ref} ${dk.name || ""}: ${last.text.slice(0, 60)}${out.reason ? " · " + out.reason : ""}`, p_tag: "aidk-" + ref, p_kind: "msg" }); } catch (_) { /* 푸시 실패해도 답장은 유지 */ }
+      }
+    }
+    await log({ dk_ref: ref, action: handoff ? "handoff" : "replied", reason: out.reason || null, model: MODEL, in_tokens: usage.input_tokens, out_tokens: usage.output_tokens });
+    return json({ reply: "🤖 " + reply, handoff, reason: out.reason || null });
+  } catch (e) {
+    await log({ dk_ref: ref, action: "error", reason: String(e).slice(0, 500), model: MODEL });
+    return json({ error: String(e) }, 500);
+  }
+}
+
 Deno.serve(async (req) => {
   if (req.method !== "POST") return json({ error: "POST only" }, 405);
   let body: any = {};
   try { body = await req.json(); } catch { return json({ error: "bad json" }, 400); }
+  if (body.dk) return await handleDk(req, body.dk);   // 🛵 배달K 채팅 (확장 프로그램)
   const { msg_id, thread_id, dry, test } = body;   // test = 사장님 테스트 (켜짐 여부·대기·직원 푸시 무시)
 
   const { data: sec } = await sb.from("shop_secrets").select("ai_hook_secret").eq("id", 1).single();
@@ -102,51 +208,22 @@ Deno.serve(async (req) => {
   const { data: st } = await sb.from("shop_settings").select("*").eq("id", 1).single();
   if (!st?.ai_chat_enabled && !dry && !test) return json({ skipped: "disabled" });
 
-  const [{ data: mc }, { data: ms }] = await Promise.all([
-    sb.from("menu_config").select("data").limit(1).maybeSingle(),
-    sb.from("menu_status").select("item_id, sold_out, sale_price"),
-  ]);
-  const status: Record<string, any> = {}; for (const r of ms || []) status[r.item_id] = r;
+  const menu = await loadMenu();
 
   let orderText = "This chat is a general inquiry (no order attached).";
   if (th.order_id) {
     const { data: o } = await sb.from("orders").select("*").eq("id", th.order_id).single();
-    if (o) {
-      const code = `${o.order_prefix || "W"}-${o.order_no}`;
-      orderText = [
-        `Order ${code} (${o.order_type === "pickup" ? "pickup" : "delivery"}), placed ${manila(o.created_at)}${o.scheduled_at ? `, scheduled for ${manila(o.scheduled_at)}` : ""}`,
-        `Status: ${stage(o)}`,
-        `Items: ${(o.items || []).map((l: any) => `${l.en || l.name} x${l.qty}`).join(", ")}`,
-        `Total: ₱${o.total ?? "not set yet"}${o.delivery_fee != null ? ` (delivery fee ₱${o.delivery_fee})` : ""} · payment: ${o.payment}${o.paid_total != null && o.payment !== "cash" ? " (paid)" : ""}`,
-        o.eta_min ? `Estimated time: about ${o.eta_min} min after confirmation` : "",
-        o.tracking_url ? "A tracking link is on the customer's order page ('Track my rider')." : "",
-        o.admin_note ? `Store note to customer: ${o.admin_note}` : "",
-      ].filter(Boolean).join("\n");
-    }
+    if (o) orderText = orderSummary(o) + (o.admin_note ? `\nStore note to customer: ${o.admin_note}` : "");
   }
-  // FAQ 는 한국어 원문 + 영어 둘 다 (한국 손님에게는 사장님 문구 그대로)
-  const faq = (st?.chat_faq || []).map((f: any) => `Q: ${f.q}${f.q_en ? " / " + f.q_en : ""}\nA (Korean): ${f.a}${f.a_en ? `\nA (English): ${f.a_en}` : ""}`).join("\n\n");
-  const storeInfo = [
-    `Now (Manila): ${manila(new Date().toISOString())}`,
-    `Store is ${st?.store_open === false ? "CLOSED right now" + (st?.store_closed_msg ? ` (${st.store_closed_msg})` : "") : "OPEN now"} · normally open 24 hours (no new orders 7:50–8:00 AM for daily closing)`,
-    `Address: ${st?.store_addr || "Malate, Manila"} · Call/SMS ${st?.store_phone || "0947 547 5177"} · KakaoTalk paltongmalate · Viber/WhatsApp 0995 155 0156`,
-    `Payments: ${PAYMENTS}`,
-    `Delivery zones: ${(st?.delivery_zones || []).map((z: any) => `${z.name}: ${z.fee ? "₱" + z.fee : "free"}${z.free_over ? ` (free over ₱${z.free_over})` : ""}`).join(" | ")}. Other areas: fee calculated by distance on the order page (Lalamove/Grab possible).`,
-    `Usual time: about ${st?.default_eta || 40} min`,
-    st?.ai_chat_notes ? `Owner notes: ${st.ai_chat_notes}` : "",
-    `FAQ:\n${faq}`,
-  ].filter(Boolean).join("\n");
+  const storeInfo = storeInfoText(st);
 
   const convo = [...(msgs || [])].reverse().slice(-16).map((m: any) =>
     `${m.sender === "cust" ? "CUSTOMER" : m.sender === "admin" ? "STAFF" : "STORE BOT"}: ${(m.body || "").slice(0, 600)}`).join("\n");
-  const user = `STORE INFO\n${storeInfo}\n\nMENU\n${menuText(mc?.data || [], status)}\n\nORDER\n${orderText}\n\nCHAT SO FAR (oldest first; reply to the latest CUSTOMER message)\n<chat>\n${convo}\n</chat>`;
+  const user = `STORE INFO\n${storeInfo}\n\nMENU\n${menu}\n\nORDER\n${orderText}\n\nCHAT SO FAR (oldest first; reply to the latest CUSTOMER message)\n<chat>\n${convo}\n</chat>`;
 
   if (dry) return json({ model: MODEL, system: SYSTEM, user });
 
-  // ANTHROPIC_API_KEY 값이 진짜 키(sk-ant-)가 아니면, 값이 sk-ant- 로 시작하는 다른 비밀값을 씀 (12/2 이름이 어긋나게 저장된 경우 대비)
-  const envKey = (Deno.env.get("ANTHROPIC_API_KEY") || "").trim();
-  const key = /^sk-ant-/.test(envKey) ? envKey
-    : (Object.values(Deno.env.toObject()).map((v) => String(v).trim()).find((v) => /^sk-ant-/.test(v)) || "");
+  const key = anthropicKey();
   if (!key) { await log({ thread_id, msg_id, action: "error", reason: "ANTHROPIC_API_KEY missing" }); return json({ error: "no key" }, 500); }
 
   try {

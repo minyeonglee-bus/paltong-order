@@ -20,12 +20,18 @@ async function log(patch){
   await chrome.storage.local.set({ stat: { ...stat, ...patch } });
 }
 
+const bot = { tab: null, at: 0 };
 const locks = {};   // 주문번호 → 잠근 시각 (여러 탭이 같은 주문 버튼을 동시에 누르지 않게)
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if(msg.type === "lock"){
     const now = Date.now();
     if(locks[msg.dk] && now - locks[msg.dk] < 60000){ reply({ ok: false }); return; }
     locks[msg.dk] = now; reply({ ok: true }); return;
+  }
+  if(msg.type === "botLease"){   // 🤖 AI 답장은 배달K 탭 하나만 (45초 안에 다른 탭이 잡고 있으면 양보)
+    const tab = sender.tab && sender.tab.id, now = Date.now();
+    if(bot.tab != null && bot.tab !== tab && now - bot.at < 45000){ reply({ ok: false }); return; }
+    bot.tab = tab; bot.at = now; reply({ ok: true }); return;
   }
   (async () => {
     const key = await getKey();
@@ -46,6 +52,17 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       const { stat = {} } = await chrome.storage.local.get("stat");
       await log({ lastPush: Date.now(), lastPushNo: msg.dk, lastPushOk: !!msg.ok, lastPushErr: msg.error || "", pushCount: (stat.pushCount || 0) + (msg.ok ? 1 : 0) });
       return { ok: true };
+    }
+    if(msg.type === "aiReply"){   // 🤖 빨통 서버 AI 에게 답장 받기 (보내기는 chatbot.js)
+      const r = await fetch(`${PT_DK.SUPABASE_URL}/functions/v1/chat-ai`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", apikey: PT_DK.SUPABASE_ANON_KEY, "x-dk-key": key },
+        body: JSON.stringify({ dk: msg.dk })
+      });
+      const j = await r.json().catch(() => ({}));
+      if(!r.ok) throw new Error(j.error || ("ai " + r.status));
+      await log({ botCheck: Date.now(), botOn: !j.disabled });
+      return { ok: true, ...j };
     }
     if(msg.type === "ping"){
       await rpc("dk_inbox_ping", { p_key: key, p_info: msg.info || "" });
