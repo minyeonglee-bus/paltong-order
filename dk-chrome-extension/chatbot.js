@@ -1,4 +1,4 @@
-// 🤖 빨통 DK 연결 1.4 — 배달K 채팅·문의 AI 자동 답장 (사장님 12/2)
+// 🤖 빨통 DK 연결 1.4.1 — 배달K 채팅·문의 AI 자동 답장 (사장님 12/2)
 // 직원이 보는 배달K 주문 화면은 그대로 두고, 안 보이는 창(iframe)에서:
 //   채팅 목록에 새 손님 메시지 → 30초 기다림(직원이 먼저 답하면 넘어감) → 그 방을 목록에서 눌러 열기
 //   → 방 제목의 번호·손님 이름이 맞는지 확인 (주소로 바로 열면 다른 손님 방이 열리는 배달K 문제가 있어서)
@@ -6,11 +6,11 @@
 // 켜기/끄기: 빨통 관리자 ⚙ 설정 → 채팅 → "배달K에도 AI 자동 답장" (서버가 꺼져 있다고 하면 5분 쉬었다 다시 확인)
 (() => {
   if(window.top !== window) return;
-  const CYCLE_MS = 15000, WAIT_NEW_MS = 30000;
+  const CYCLE_MS = 15000, WAIT_NEW_MS = 20000;
   const T = el => (el && el.textContent || "").replace(/\s+/g, " ").trim();
   const wait = ms => new Promise(r => setTimeout(r, ms));
   async function waitFor(fn, ms){ const end = Date.now() + ms; while(Date.now() < end){ let v = null; try{ v = fn(); }catch(e){} if(v) return v; await wait(300); } return null; }
-  const AUTO_RE = /^(🤖|📩|🍳|🚚|💁|🛵|빨통 배달 위치 확인)/;   // 우리 AI · 배달K 자동 안내 · 우리 추적 링크
+  const AUTO_RE = /^(🤖|📩|📋|🍳|🚚|💁|🛵|🗺️|빨통 배달 위치 확인|Image has been sent)/;   // 우리 AI · 배달K 자동 안내 · 우리 추적 링크
 
   const rowInfo = r => ({
     ref: T(r.querySelector(".chat-reference")).replace(/\D/g, ""),
@@ -19,6 +19,7 @@
     time: T(r.querySelector(".chat-time")),
     prev: T(r.querySelector(".chat-message")),
   });
+  const CLOSED_RE = /문의를 종료하겠습니다|님이 나갔습니다|종료된 채팅입니다/;
   const sigOf = x => `${x.time}|${x.prev}`;
   const load = async () => (await chrome.storage.local.get("bot")).bot || {};
   const save = bot => chrome.storage.local.set({ bot });
@@ -79,10 +80,11 @@
       }, 20000);
       if(!page) return "retry";
       await wait(2000);   // 메시지 다 불러올 때까지
-      // 🛡 안전장치: 이 방의 대화 상대에 목록의 손님 이름이 있어야 보냄
-      const people = [...f.contentDocument.querySelectorAll(".sidebar-person-name")].map(T);
-      if(x.name && people.length && !people.includes(x.name)){ await stat({ botLastRef: x.ref, botLastResult: "wrong_room" }); return "done"; }
-      const msgs = readMsgs(chatPage(f.contentDocument));
+      // 🛡 안전장치: 방 제목이 "번호 손님이름" 이어야 보냄 (옆 칸 대화상대는 배달K 닉네임이라 이름이 다를 수 있음)
+      const title = T(page.querySelector("ion-title"));
+      if(x.name && !title.includes(x.name)){ await stat({ botLastRef: x.ref, botLastResult: "wrong_room" }); return "done"; }
+      if(/님이 나갔습니다|종료된 채팅입니다/.test(T(page))) return "done";   // 손님이 나간 문의
+      const msgs = readMsgs(chatPage(f.contentDocument)).filter(m => !CLOSED_RE.test(m.text) && !(m.side === "cust" && /^🗺️/.test(m.text)));
       const last = msgs[msgs.length - 1];
       if(!last || last.side !== "cust" || last.img) return "done";
       const r = await chrome.runtime.sendMessage({ type: "aiReply", dk: { ref: x.ref, kind: x.kind, name: x.name, messages: msgs.slice(-16) } }).catch(e => ({ ok: false, error: String(e) }));
@@ -114,7 +116,7 @@
       for(const x of rows.slice(0, 20)){
         const s = sigOf(x);
         if(bot.sig[x.ref] === s) continue;
-        if(AUTO_RE.test(x.prev)){ bot.sig[x.ref] = s; delete bot.first[x.ref]; continue; }
+        if(AUTO_RE.test(x.prev) || CLOSED_RE.test(x.prev)){ bot.sig[x.ref] = s; delete bot.first[x.ref]; continue; }
         if(!bot.first[x.ref] || bot.first[x.ref].s !== s){ bot.first[x.ref] = { s, at: Date.now() }; continue; }
         if(Date.now() - bot.first[x.ref].at < WAIT_NEW_MS) continue;
         const res = await handleRoom(x);
