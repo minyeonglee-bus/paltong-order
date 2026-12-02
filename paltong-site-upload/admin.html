@@ -994,14 +994,15 @@ function cardHTML(o){
     const cooking = !pick && !dine && !o.cooked_at;   // 🍳 조리 완료 전에는 기사 배정·배송 출발 안 보임 (12/2)
     action = `<div class="sum-row total"><span>${isOnlinePay(o.payment) ? (extraDue(o) ? L("결제완료 ", "Paid ") + peso(o.paid_total) + L(" + 추가분", " + add-on") : L("결제완료", "Paid")) : "현금 수령 예정"}</span><b>${peso(o.total)}</b></div>
       ${!pick && !dine && o.cooked_at ? `<p class="hint" style="margin:4px 0;color:#0f766e;font-weight:700">🍳 ${L("조리 완료", "Food ready")} · ${fmtTime(o.cooked_at)}${o.rider_id ? "" : ` — ${L("아래에서 기사를 배정하세요", "assign a rider below")}`}</p>` : ""}
-      <div class="btn-row"><button class="ghost-btn sm" data-act="print">🖨 영수증 인쇄${printed[o.id] ? " (다시)" : ""}</button>${pick ? `<button class="primary-btn sm" data-act="ready">🔔 준비 완료 (손님 알림)</button>` : cooking ? `<button class="primary-btn sm green" data-act="cookdone">🍳 ${L("조리 완료", "Food ready")}</button>` : riderOnly ? "" : `<button class="primary-btn sm" data-act="deliver">🛵 배송 출발</button>`}</div>
+      <div class="btn-row"><button class="ghost-btn sm" data-act="print">🖨 영수증 인쇄${printed[o.id] ? " (다시)" : ""}</button>${pick ? `<button class="primary-btn sm" data-act="ready">🔔 준비 완료 (손님 알림)</button>` : cooking ? `<button class="primary-btn sm green" data-act="cookdone">🍳 ${L("조리 완료", "Food ready")}</button>` : riderOnly ? "" : `<button class="primary-btn sm" data-act="deliver">${o.rider_id ? "🛵 배송 출발" : L("🛵 라라무브로 출발", "🛵 Lalamove go")}</button>`}</div>
       ${riderOnly && !cooking ? riderHint(L("출발", "start")) : ""}
       <div class="hint" style="margin-top:6px" ${pick ? "hidden" : ""}>배달비 ${peso(o.delivery_fee)} ${o.fee_source ? `<span class="en">${feeSrcLabel(o)}</span>` : ""} <button class="chip" data-act="editfee">✏️ 배달료 수정</button></div>
       ${o.receipt_path ? `<div class="btn-row"><button class="ghost-btn sm" data-act="showrc">영수증 사진 보기</button></div>` : ""}`;
   }
   if(o.status === "delivering"){
     action = `${o.arrived_at && !pick ? `<p class="hint" style="margin:0 0 6px;color:#e07b00;font-weight:700">📍 ${L("기사 배송 도착", "Rider arrived")} · ${fmtTime(o.arrived_at)}</p>` : ""}<div class="sum-row total"><span>${isOnlinePay(o.payment) ? "결제완료" : "현금 수령"}</span><b>${peso(o.total)}</b></div>
-      ${pick ? `<p class="hint" style="margin:6px 0">${L("🏃 손님에게 '픽업 준비 완료'가 표시되고 있습니다.", "🏃 The customer sees 'Ready for pickup'.")} ${isOnlinePay(o.payment) ? "" : L(`매장에서 현금 ${peso(o.total)} 받기`, `Collect ${peso(o.total)} cash at the store`)}</p>` : `<div class="hint" style="margin:6px 0">${o.tracking_url ? `📍 <a href="${esc(o.tracking_url)}" target="_blank" rel="noopener">배달 위치 링크</a> (손님 화면에 '위치 확인' 버튼 표시 중)` : "📍 위치 링크 없음"} <button class="chip" data-act="tracklink">${o.tracking_url ? "링크 수정" : "링크 입력"}</button></div>
+      ${pick ? `<p class="hint" style="margin:6px 0">${L("🏃 손님에게 '픽업 준비 완료'가 표시되고 있습니다.", "🏃 The customer sees 'Ready for pickup'.")} ${isOnlinePay(o.payment) ? "" : L(`매장에서 현금 ${peso(o.total)} 받기`, `Collect ${peso(o.total)} cash at the store`)}</p>` : `<div class="hint" style="margin:6px 0">${o.tracking_url ? `📍 <a href="${esc(o.tracking_url)}" target="_blank" rel="noopener">배달 위치 링크</a> (손님 화면에 '위치 확인' 버튼 표시 중)` : "📍 위치 링크 없음"} <button class="chip" data-act="tracklink">${o.tracking_url ? "링크 수정" : "링크 입력"}</button>${o.tracking_url ? ` <button class="chip" data-act="sharelink">🔗 ${L("손님에게 보내기", "Send to customer")}</button>` : ""}</div>
+      ${!o.rider_id && o.ll_driver_name ? `<div class="hint" style="margin:0 0 6px">🛵 ${L("라라무브 기사", "Lalamove rider")} <b data-raw>${esc(o.ll_driver_name)}</b>${o.ll_driver_phone ? ` · <a href="tel:${esc(o.ll_driver_phone.replace(/[^\d+]/g, ""))}" data-raw>${esc(o.ll_driver_phone)}</a>` : ""} <button class="chip" data-act="llmodal">✏️</button></div>` : ""}
       <div class="hint" style="margin-bottom:6px">배달비 ${peso(o.delivery_fee)} ${o.fee_source ? `<span class="en">${feeSrcLabel(o)}</span>` : ""} <button class="chip" data-act="editfee">✏️ 배달료 수정</button></div>`}
       <div class="btn-row"><button class="ghost-btn sm" data-act="print">🖨 인쇄</button>${riderOnly ? "" : `<button class="primary-btn sm green" data-act="done">${pick ? "✅ 픽업 완료" : "배달 완료"}</button>`}</div>
       ${riderOnly ? riderHint(o.arrived_at ? L("완료", "done") : L("도착 · 완료", "arrived · done")) : ""}`;
@@ -1023,7 +1024,7 @@ function cardHTML(o){
       ${o.scheduled_at ? `<span class="status-pill" style="background:#c2410c">⏰ ${L("예약", "Scheduled")} ${schedText(o.scheduled_at)}</span>` : ""}
       ${pick && !dine ? `<span class="status-pill" style="background:#7a5cd3">🏃 픽업</span>` : ""}
       ${o.source === "external" ? `<span class="status-pill" style="background:#0f766e">${chLabel(o.channel)}</span>` : ""}
-      ${o.rider_id ? `<span class="status-pill" style="background:#d33d2a">🛵 <span data-raw>${esc(riderName(o.rider_id))}</span></span>` : ""}
+      ${o.rider_id ? `<span class="status-pill" style="background:#d33d2a">🛵 <span data-raw>${esc(riderName(o.rider_id))}</span></span>` : o.ll_driver_name ? `<span class="status-pill" style="background:#f16622">🛵 ${L("라라무브", "Lalamove")} · <span data-raw>${esc(o.ll_driver_name)}</span></span>` : ""}
       ${staffPill(o)}
       ${dine ? "" : o.user_id ? `<span class="status-pill member-badge">👤 회원</span>` : `<span class="status-pill" style="background:#b8a898">비회원</span>`}
       <span class="time">${fmtTime(o.created_at)} · ${ago(o.created_at)}</span></div>
@@ -1784,14 +1785,15 @@ async function act(o, a, btn){
   // (외부 주문은 우리 추적 링크가 자동으로 붙어 있어서 예전엔 이 칸이 안 떴음)
   if(a === "riderforce") return riderForce(o);
   if(["deliver", "done"].includes(a) && o.rider_id && o.order_type !== "pickup"){ toast(PT.errMsg("rider_app_only"), 4000); return; }
-  if(a === "deliver" && (o.order_type === "pickup" || o.rider_id || (o.tracking_url && !isOurTrack(o)))){ await run({ status: "delivering" }, L(`#${o.order_no} 배달 출발`, `#${o.order_no} out for delivery`)); return; }
-  if(a === "deliver" || a === "tracklink"){
+  if(a === "deliver" && (o.order_type === "pickup" || o.rider_id)){ await run({ status: "delivering" }, L(`#${o.order_no} 배달 출발`, `#${o.order_no} out for delivery`)); return; }
+  if(a === "deliver"){ llDriverModal(o, true); return; }   // 🛵 우리 기사 없음 = 라라무브: 링크 + 기사 이름·번호 넣어야 출발 (12/2)
+  if(a === "sharelink"){ shareTrack(o); return; }
+  if(a === "tracklink"){
     const v = prompt(L(`#${o.order_no} 배달 위치 링크 (라라무브·삼성 추적 링크 등)\n붙여넣으면 손님 화면에 '📍 배달 위치 확인' 버튼이 생깁니다. 없으면 비워두세요.`, `#${o.order_no} rider tracking link (Lalamove / Samsung tracker etc.)\nThe customer gets a '📍 Track my rider' button. Leave empty if none.`), o.tracking_url && !isOurTrack(o) ? o.tracking_url : "");   // 우리 추적 링크는 미리 채우지 않음 (빈칸)
     if(v === null) return;
     const url = v.trim();
     if(url && !/^https?:\/\//i.test(url)){ toast("https:// 로 시작하는 링크를 붙여넣어 주세요", 3500); return; }
-    await run(a === "deliver" ? { status: "delivering", tracking_url: url || o.tracking_url || null } : { tracking_url: url || null },
-      a === "deliver" ? L(`#${o.order_no} 배달 출발${url ? " · 위치 링크 전송" : ""}`, `#${o.order_no} out for delivery${url ? " · link sent" : ""}`) : L("위치 링크를 저장했습니다", "Tracking link saved"));
+    await run({ tracking_url: url || null }, L("위치 링크를 저장했습니다", "Tracking link saved"));
 
   }
   // 🛡 이미 결제 확인된 쿠폰 주문도 완료할 때 같이 받아 가는 쿠폰 주문 확인 (11/24)
@@ -1822,21 +1824,7 @@ async function act(o, a, btn){
     try{ await api.cookDone(o.id); toast(L(`${PT.orderCode(o)} 조리 완료 — 기사를 배정하세요`, `${PT.orderCode(o)} food ready — assign a rider`), 3500); await loadOrders(); loadThreads(); }
     catch(e){ toast(L("실패: ", "Failed: ") + (e.message || e), 4000); btn.disabled = false; }
   }
-  if(a === "llmodal"){
-    modal(`#${o.order_no} ${L("🛵 라라무브 링크·금액", "🛵 Lalamove link·fee")}`, `
-      <p class="hint" style="margin-top:0">${L(`라라무브 예약 후 나온 공유 링크와 앱에 표시된 배달 금액을 넣으세요. 금액이 바뀌면 손님 화면과 채팅에 "배달료가 수정되었습니다"가 자동 안내되고, 링크는 손님 화면의 '📍 배달 위치 확인' 버튼이 됩니다.`,
-        `Paste the share link from your Lalamove booking and the fee shown in the app. If the fee changes, the customer is told "delivery fee updated" automatically, and the link becomes their '📍 Track my rider' button.`)}</p>
-      <div class="field"><label>${L("라라무브 공유 링크", "Lalamove share link")}</label><input data-f="url" value="${esc(o.tracking_url && !isOurTrack(o) ? o.tracking_url : "")}" placeholder="https://..."></div>
-      <div class="field"><label>${L(`라라무브 배달 금액 ₱ (지금 ${peso(o.delivery_fee ?? 0)})`, `Lalamove fee ₱ (now ${peso(o.delivery_fee ?? 0)})`)}</label><input data-f="fee" type="number" inputmode="numeric" min="0" value="${esc(o.delivery_fee ?? "")}"></div>`,
-      async ov => {
-        const f = readFields(ov);
-        if(f.url && !/^https?:\/\//i.test(f.url)){ toast("https:// 로 시작하는 링크를 붙여넣어 주세요", 3500); return false; }
-        if(f.fee === "" || isNaN(+f.fee) || +f.fee < 0){ toast("금액을 숫자로 입력하세요"); return false; }
-        const r = await api.setFeeLink(o.id, Math.round(+f.fee), f.url || (isOurTrack(o) ? o.tracking_url : ""));   // 비워두면 우리 추적 링크 유지
-        toast(r.changed ? L(`#${o.order_no} 배달료 ${peso(r.fee)} → 최종 ${peso(r.total)} · 손님에게 안내했습니다`, `#${o.order_no} fee ${peso(r.fee)} → total ${peso(r.total)} · customer notified`) : L("링크를 저장했습니다 (배달료 그대로)", "Link saved (fee unchanged)"), 4500);
-        await loadOrders(); loadThreads();
-      }, "저장");
-  }
+  if(a === "llmodal"){ llDriverModal(o, false); return; }   // 🛵 라라무브 링크·기사·금액 (12/2: 기사 이름·번호 추가)
   if(a === "ready"){
     const ok = await run({ status: "delivering" }, L(`#${o.order_no} 픽업 준비 완료 — 손님에게 알렸습니다`, `#${o.order_no} ready for pickup — customer notified`));
     // 손님 채팅 안내는 서버(20단계 SQL)가 자동으로 보냄 — 배달 출발·도착도 같음
@@ -4389,18 +4377,63 @@ async function orderPinModal(o){
   await setupPinMap(ov, start);
   if(!start && o.cust_addr && !/pin location|매장 픽업/i.test(o.cust_addr)){ const g = await geocodeAddr(o.cust_addr); if(g && !ov._pin) ov._setPin(g, true); }
 }
-/* 추적 링크 보내기: 복사 / 휴대폰 공유 / 문자 */
-function shareTrack(o, fresh){
-  const url = o.tracking_url, msg = `빨통 배달 위치 확인 / Track your PAL TONG delivery\n${url}`;   // 손님에게는 주문번호 안 보냄
+/* 손님에게 보낼 담당 정보 (12/2): 🙋 받은 직원 · ☎ 가게 번호 + 🛵 기사(우리 기사 / 라라무브 기사) · ☎ 번호 */
+async function contactLinesFor(o){
+  if(!stSettings){ try{ stSettings = await api.getSettings(); }catch(e){} }
+  const sp = ((stSettings && stSettings.store_phone) || CFG.STORE_PHONE || "").trim(), out = [];
+  if(o.staff_name || sp) out.push(`🙋 ${o.staff_name ? `담당 Staff ${o.staff_name}` : "PAL TONG"}${sp ? ` · ☎ ${sp}` : ""}`);
+  const r = o.rider_id ? riderById(o.rider_id) : null;
+  if(r) out.push(`🛵 기사 Rider ${r.name}${r.phone ? ` · ☎ ${r.phone}` : ""}`);
+  else if(o.ll_driver_name) out.push(`🛵 라라무브 기사 Lalamove rider ${o.ll_driver_name}${o.ll_driver_phone ? ` · ☎ ${o.ll_driver_phone}` : ""}`);
+  return out;
+}
+/* 추적 링크 보내기: 복사 / 휴대폰 공유 / 문자 — 담당 직원·가게 번호·기사 정보 자동 포함 (12/2) */
+async function shareTrack(o, fresh){
+  const url = o.tracking_url, msg = [`빨통 배달 위치 확인 / Track your PAL TONG delivery`, url, ...(await contactLinesFor(o))].join("\n");   // 손님에게는 주문번호 안 보냄
   const ph = String(o.cust_phone || "").replace(/[^\d+]/g, "");
   const ov = modal(`🔗 #${esc(o.order_no)} ${L("추적 링크", "Tracking link")}`, `
     ${fresh ? `<p class="hint" style="margin-top:0">✅ ${L("주문을 등록했어요. 아래 링크를 손님에게 보내주세요. 기사가 '픽업·출발'을 누르면 손님 지도에 위치가 보여요.", "Order created. Send this link to the customer — they'll see the rider once it's picked up.")}</p>` : ""}
-    <div class="calc-box" data-raw style="word-break:break-all;font-size:13px">${esc(url)}</div>
-    <div class="btn-row"><button class="ghost-btn sm" id="shCopy">📋 ${L("링크 복사", "Copy link")}</button>${navigator.share ? `<button class="ghost-btn sm" id="shShare">📤 ${L("공유 (카톡 등)", "Share")}</button>` : ""}</div>
+    <div class="calc-box" data-raw style="word-break:break-all;font-size:13px;white-space:pre-line">${esc(msg)}</div>
+    <div class="btn-row"><button class="ghost-btn sm" id="shCopy">📋 ${L("메시지 복사", "Copy message")}</button>${navigator.share ? `<button class="ghost-btn sm" id="shShare">📤 ${L("공유 (카톡 등)", "Share")}</button>` : ""}</div>
     ${ph && ph !== "-" ? `<div class="btn-row"><a class="ghost-btn sm" style="text-align:center;text-decoration:none;color:inherit" href="sms:${esc(ph)}?body=${encodeURIComponent(msg)}">💬 ${L("문자로 보내기", "Send SMS")}</a></div>` : ""}`,
     async () => {}, L("닫기", "Close"));
   ov.querySelector("#shCopy").onclick = async () => { try{ await navigator.clipboard.writeText(msg); toast(L("복사했어요 — 카톡·메신저에 붙여넣으세요", "Copied — paste it in chat")); }catch(e){ prompt("", msg); } };
   const sh = ov.querySelector("#shShare"); if(sh) sh.onclick = () => navigator.share({ title: "PAL TONG", text: msg }).catch(() => {});
+}
+/* 🛵 라라무브: 공유 링크 + 기사 이름·번호 (+ 금액). go = 출발 — 링크·기사 이름·번호를 넣어야 넘어감 (사장님 12/2)
+   라라무브 공유 링크 페이지에서 기사 정보를 자동으로 읽을 공식 방법이 없어서, 라라무브 앱에 나온 기사 이름·번호를 복사해 넣음.
+   링크 칸에 라라무브 공유 문구를 통째로 붙여넣으면 링크와 전화번호를 알아서 나눠 넣음 */
+const PH_MOBILE_RE = /(?:\+?63|0)\s?9\d{2}[\s-]?\d{3}[\s-]?\d{4}/;
+function llDriverModal(o, go){
+  const ov = modal(`🛵 ${esc(PT.orderCode(o))} ${go ? L("라라무브로 출발", "Hand off to Lalamove") : L("라라무브 링크·기사·금액", "Lalamove link · rider · fee")}`, `
+    <p class="hint" style="margin-top:0">${go
+      ? L("라라무브 앱의 <b>공유 링크</b>와 <b>기사 이름·번호</b>를 넣어야 출발할 수 있어요. 손님 메시지에 담당 직원·가게 번호와 함께 자동으로 들어가요.", "Enter the Lalamove <b>share link</b> and the <b>rider's name & number</b> to hand off. They're added to the customer message with the staff name & store number.")
+      : L(`라라무브 예약 후 나온 공유 링크, 기사 이름·번호, 앱에 표시된 배달 금액을 넣으세요. 금액이 바뀌면 손님에게 "배달료가 수정되었습니다"가 자동 안내돼요.`, `Paste the Lalamove share link, rider name & number, and the fee. If the fee changes, the customer is told automatically.`)}</p>
+    <div class="field"><label>${L("라라무브 공유 링크", "Lalamove share link")}${go ? " *" : ""}</label><input data-f="url" value="${esc(o.tracking_url && !isOurTrack(o) ? o.tracking_url : "")}" placeholder="https://share.lalamove.com/..."></div>
+    <div class="field"><label>${L("라라무브 기사 이름", "Lalamove rider name")}${go ? " *" : ""}</label><input data-f="dname" value="${esc(o.ll_driver_name || "")}" autocomplete="off"></div>
+    <div class="field"><label>${L("기사 번호", "Rider number")}${go ? " *" : ""}</label><input data-f="dphone" inputmode="tel" value="${esc(o.ll_driver_phone || "")}" placeholder="09XX XXX XXXX" autocomplete="off"></div>
+    <div class="field"><label>${L(`라라무브 배달 금액 ₱ (지금 ${peso(o.delivery_fee ?? 0)})`, `Lalamove fee ₱ (now ${peso(o.delivery_fee ?? 0)})`)}</label><input data-f="fee" type="number" inputmode="numeric" min="0" value="${esc(o.delivery_fee ?? "")}"></div>`,
+    async ov => {
+      const f = readFields(ov), url = (f.url || "").trim(), dname = (f.dname || "").trim(), dphone = (f.dphone || "").trim();
+      if(url && !/^https?:\/\//i.test(url)){ toast("https:// 로 시작하는 링크를 붙여넣어 주세요", 3500); return false; }
+      if(go && !url){ toast(L("라라무브 공유 링크를 넣어야 출발할 수 있어요", "Paste the Lalamove link first"), 3500); return false; }
+      if(go && (!dname || !dphone)){ toast(L("라라무브 기사 이름과 번호를 넣어주세요", "Enter the rider's name and number"), 3500); return false; }
+      if(dphone && !PH_MOBILE_RE.test(dphone)){ toast(L("기사 번호를 확인해 주세요 (09XX XXX XXXX)", "Check the rider number (09XX XXX XXXX)"), 3500); return false; }
+      if(f.fee === "" || isNaN(+f.fee) || +f.fee < 0){ toast("금액을 숫자로 입력하세요"); return false; }
+      const fee = Math.round(+f.fee);
+      const r = await api.setFeeLink(o.id, fee, url || (isOurTrack(o) ? o.tracking_url : ""));   // 비워두면 우리 추적 링크 유지
+      // 기사 정보 먼저 → 같이 출발 (출발 안내 메시지에 기사 이름·번호가 들어가게 한 번에 저장)
+      const patch = { ll_driver_name: dname || null, ll_driver_phone: dphone || null, ...(go ? { status: "delivering" } : {}) };
+      const n = await api.updateOrder(o.id, patch);
+      toast(go ? L(`${PT.orderCode(o)} 라라무브 출발 · 손님에게 안내했습니다`, `${PT.orderCode(o)} handed to Lalamove · customer notified`)
+        : r && r.changed ? L(`#${o.order_no} 배달료 ${peso(r.fee)} → 최종 ${peso(r.total)} · 손님에게 안내했습니다`, `#${o.order_no} fee ${peso(r.fee)} → total ${peso(r.total)} · customer notified`) : L("저장했습니다", "Saved"), 4500);
+      await loadOrders(); loadThreads();
+      if(go) shareTrack({ ...o, ...(n || {}), ...patch, tracking_url: url, delivery_fee: fee });   // 손님에게 보낼 메시지 (배달K·전화 손님은 복사해서 보내기)
+    }, go ? L("🛵 출발", "🛵 Go") : L("저장", "Save"));
+  // 라라무브 공유 문구를 링크 칸에 통째로 붙여넣으면 링크·번호 나눠 넣기
+  const u = ov.querySelector('[data-f="url"]'), ph = ov.querySelector('[data-f="dphone"]');
+  u.addEventListener("input", () => { const t = u.value, m = t.match(/https?:\/\/\S+/);
+    if(m && m[0] !== t.trim()){ u.value = m[0]; const p = t.replace(m[0], "").match(PH_MOBILE_RE); if(p && !ph.value) ph.value = p[0]; } });
 }
 /* ---------------- 시작 ---------------- */
 /* ---------------- 영업 중 / 영업 종료 (36단계 SQL) ---------------- */

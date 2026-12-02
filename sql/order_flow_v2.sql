@@ -13,31 +13,40 @@
 --   8) chat_bot_post2 / admin_chat_send2 : 메시지 끝에 담당 정보 한 줄
 --   9) shop_settings.store_phone   : 가게 대표 번호 (관리자 ⚙ 설정에서 수정)
 --  10) rider_orders               : cooked_at 같이 내려줌 (기사 앱 '조리 완료 · 픽업 대기' 표시)
+--  11) orders.ll_driver_name / ll_driver_phone : 라라무브 기사 (출발 전에 링크와 같이 입력, 12/2)
+--      → 메시지 끝: 🙋 담당 직원 · ☎ 가게 번호 + (기사 정해지면) 🛵 기사 이름 · ☎ 번호 — 둘 다 표시
 
 alter table public.orders add column if not exists cooked_at timestamptz;
 alter table public.shop_settings add column if not exists store_phone text;
+alter table public.orders add column if not exists ll_driver_name text;
+alter table public.orders add column if not exists ll_driver_phone text;
 update public.shop_settings set store_phone = '0947 547 5177' where id = 1 and store_phone is null;
 
--- 담당 정보 한 줄 (ko, en)
+-- 담당 정보 (ko, en): 🙋 담당 직원 · ☎ 가게 번호 + 기사 정해지면 🛵 기사 이름 · ☎ 번호 (우리 기사 / 라라무브 기사)
 create or replace function public.order_contact_line(p_order uuid)
 returns text[] language plpgsql stable security definer set search_path = public as $$
-declare o public.orders; r public.riders; ph text;
+declare o public.orders; r public.riders; ph text; ko text := ''; en text := ''; rn text; rp text; ll boolean := false;
 begin
   select * into o from public.orders where id = p_order;
   if not found or o.source in ('external', 'dine') then return array['', '']; end if;
-  if o.rider_id is not null and coalesce(o.order_type, 'delivery') <> 'pickup' then
-    select * into r from public.riders where user_id = o.rider_id;
-    if found then
-      return array[
-        E'\n— 🛵 기사 ' || r.name || coalesce(' · ☎ ' || nullif(trim(r.phone), ''), ''),
-        E'\n— 🛵 Rider ' || r.name || coalesce(' · ☎ ' || nullif(trim(r.phone), ''), '')];
+  select nullif(trim(store_phone), '') into ph from public.shop_settings where id = 1;
+  if o.staff_name is not null or ph is not null then
+    ko := E'\n— ' || coalesce('🙋 담당 ' || o.staff_name, '빨통') || coalesce(' · ☎ ' || ph, '');
+    en := E'\n— ' || coalesce('🙋 Staff ' || o.staff_name, 'PAL TONG') || coalesce(' · ☎ ' || ph, '');
+  end if;
+  if coalesce(o.order_type, 'delivery') <> 'pickup' then
+    if o.rider_id is not null then
+      select * into r from public.riders where user_id = o.rider_id;
+      if found then rn := r.name; rp := nullif(trim(r.phone), ''); end if;
+    elsif nullif(trim(o.ll_driver_name), '') is not null then
+      rn := trim(o.ll_driver_name); rp := nullif(trim(o.ll_driver_phone), ''); ll := true;
+    end if;
+    if rn is not null then
+      ko := ko || E'\n— 🛵 ' || case when ll then '라라무브 기사 ' else '기사 ' end || rn || coalesce(' · ☎ ' || rp, '');
+      en := en || E'\n— 🛵 ' || case when ll then 'Lalamove rider ' else 'Rider ' end || rn || coalesce(' · ☎ ' || rp, '');
     end if;
   end if;
-  select nullif(trim(store_phone), '') into ph from public.shop_settings where id = 1;
-  if o.staff_name is null and ph is null then return array['', '']; end if;
-  return array[
-    E'\n— ' || coalesce('🙋 담당 ' || o.staff_name, '빨통') || coalesce(' · ☎ ' || ph, ''),
-    E'\n— ' || coalesce('🙋 Staff ' || o.staff_name, 'PAL TONG') || coalesce(' · ☎ ' || ph, '')];
+  return array[ko, en];
 end $$;
 revoke all on function public.order_contact_line(uuid) from public, anon, authenticated;
 
