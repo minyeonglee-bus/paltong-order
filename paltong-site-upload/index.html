@@ -1187,10 +1187,10 @@ async function renderActiveOrders(){
   }
   ss.set("paltong_my_orders", keep);
   box.innerHTML = rows.map(o => {
-    const st = STATUS[o.status];
+    const st = STATUS[PT.stageOf(o)] || STATUS[o.status];
     return `<button class="active-order" data-id="${esc(o.id)}"><span class="dot" style="background:${st.color}"></span>
       <span style="flex:1"><b>${L("진행 중인 주문","Order in progress")} · ${L(st.ko, st.en)}</b>
-      <small>${o.status === "awaiting_payment" ? esc(T("조리 시작! 입금해주세요 — 눌러서 확인","Cooking started — please pay")) : esc(T("눌러서 주문 상태 보기","Tap to view status"))}</small></span><span>›</span></button>`;
+      <small>${o.status === "awaiting_payment" ? esc(T("입금해주세요 — 확인되면 바로 조리 시작","Please pay — we cook once it's confirmed")) : esc(T("눌러서 주문 상태 보기","Tap to view status"))}</small></span><span>›</span></button>`;
   }).join("");
   box.querySelectorAll("[data-id]").forEach(b => b.onclick = () => openTracker(b.dataset.id));
 }
@@ -1238,19 +1238,24 @@ function openTracker(id, opts = {}){
   document.addEventListener("visibilitychange", () => { if(!document.hidden && document.body.contains(s.el)) poll(); });
 
   /* 진행 단계: 주문 → 접수 → 조리·입금 → (결제 확인) → 배달 → 완료 */
-  const STEP_ON  = { new:0, accepted:1, awaiting_payment:2, receipt_submitted:3, confirmed:3, delivering:4, done:5 };
-  const STEP_OFF = { new:0, accepted:1, awaiting_payment:2, confirmed:2, delivering:3, done:4 };
+  /* 손님 화면 단계 (사장님 12/2): 주문 → 입금(온라인만) → 조리중 → 조리완료 → 배송 → 완료 · 픽업은 조리완료 대신 픽업 */
+  const STEP_DEFS = (online, pick) => [
+    [["주문","Order"], ["new","accepted"]],
+    ...(online ? [[["입금","Pay"], ["awaiting_payment","receipt_submitted"]]] : []),
+    [["조리중","Cooking"], ["confirmed"].concat(online ? [] : ["awaiting_payment"])],
+    ...(pick ? [[["픽업","Pickup"], ["delivering"]]] : [[["조리완료","Ready"], ["cooked"]], [["배송","Deliver"], ["delivering","arrived"]]]),
+    [["완료","Done"], ["done"]],
+  ];
   function render(){
     if(!o) return;
-    let st = STATUS[o.status]; const p = payInfo(o.payment);
+    let st = STATUS[PT.stageOf(o)] || STATUS[o.status]; const p = payInfo(o.payment);
     const online = isOnlinePay(o.payment);
-    const idx = (online ? STEP_ON : STEP_OFF)[o.status] ?? -1;
-    const steps = online ? [0,1,2,3,4,5] : [0,1,2,3,4];
     const pick = o.order_type === "pickup";
+    const defs = STEP_DEFS(online, pick), stage = PT.stageOf(o);
+    const idx = defs.findIndex(d => d[1].includes(stage));
+    const steps = defs.map((d, i) => i);
     if(pick && o.status === "delivering") st = { ...st, ko:"픽업 대기", en:"Ready for pickup" };
-    const stepLbl = online
-      ? [["주문","Order"],["접수","Accepted"],["조리·입금","Cook·Pay"],["결제확인","Paid"],pick ? ["픽업","Pickup"] : ["배달","Deliver"],["완료","Done"]]
-      : [["주문","Order"],["접수","Accepted"],["조리","Cook"],pick ? ["픽업","Pickup"] : ["배달","Deliver"],["완료","Done"]];
+    const stepLbl = defs.map(d => d[0]);
     const estCard = () => o.delivery_fee == null ? "" : `<div class="card">
           <div class="sum-row"><span>${L("메뉴 합계","Subtotal")}</span><span>${peso(o.subtotal)}</span></div>
           ${o.discount ? `<div class="sum-row" style="color:var(--green);font-weight:700"><span>${/^DC\b/.test(o.coupon_title || "") ? esc(o.coupon_title) : L("쿠폰 할인","Coupon")}</span><span>-${peso(o.discount)}</span></div>` : ""}
@@ -1268,10 +1273,10 @@ function openTracker(id, opts = {}){
     if(o.status === "accepted"){
       body = `<div class="card wait-box"><div style="font-size:42px">✅</div>
         <b>${L("주문이 접수되었어요!","Your order is accepted!")}</b>
-        <p class="hint">${L("수정되는 부분이 있으면 다시 안내드리겠습니다.","We'll let you know if anything changes.")}<br>${online ? L("조리가 시작되면 입금 안내가 나와요.","Payment details will appear when cooking starts.") : L("조리가 시작되면 알려드릴게요.","We'll tell you when cooking starts.")}</p></div>${estCard()}${cancelHTML}`;
+        <p class="hint">${L("수정되는 부분이 있으면 다시 안내드리겠습니다.","We'll let you know if anything changes.")}<br>${online ? L("곧 입금 안내가 나와요. 입금이 확인되면 바로 조리를 시작해요.","Payment details are coming — we start cooking once your payment is confirmed.") : L("조리가 시작되면 알려드릴게요.","We'll tell you when cooking starts.")}</p></div>${estCard()}${cancelHTML}`;
     }
     if(o.status === "awaiting_payment"){
-      body = `<div class="notice">👩‍🍳 ${L("조리가 시작되었어요! 아래 금액을 입금 부탁드립니다","We started cooking! Please send the amount below")}</div>
+      body = `<div class="notice">💳 ${online ? L("아래 금액을 입금해 주세요. 입금이 확인되면 바로 조리를 시작해요!","Please send the amount below — we start cooking as soon as it's confirmed!") : L("아래 금액을 확인해 주세요","Please check the amount below")}</div>
         ${o.admin_note ? `<div class="notice">📢 ${esc(o.admin_note)}</div>` : ""}
         <div class="card">
           <div class="sum-row"><span>${L("메뉴 합계","Subtotal")}</span><span>${peso(o.subtotal)}</span></div>
@@ -1293,7 +1298,7 @@ function openTracker(id, opts = {}){
         </div>
         <div class="card">
           <h4>${L("송금 영수증 첨부","Upload payment receipt")}</h4>
-          <p class="hint" style="margin-top:0">${L("송금 완료 화면을 캡처해서 올려주세요. 가게에서 확인하면 배달이 출발해요.","Upload a screenshot of your completed transfer. We send it out once verified.")}</p>
+          <p class="hint" style="margin-top:0">${L("송금 완료 화면을 캡처해서 올려주세요. 가게에서 확인하면 바로 조리를 시작해요.","Upload a screenshot of your completed transfer. We start cooking once it's verified.")}</p>
           <label class="upload-box"><input type="file" accept="image/*" id="rcFile">
             <span id="rcLbl">📎 ${L("사진 선택","Choose photo")}</span>
             ${receiptURL ? `<img class="upload-preview" src="${receiptURL}" alt="receipt">` : ""}</label>
@@ -1308,9 +1313,12 @@ function openTracker(id, opts = {}){
     }
     if(o.status === "receipt_submitted"){
       body = `<div class="card wait-box"><div class="spinner"></div><b>${L("영수증을 확인하고 있어요","We're verifying your payment")}</b>
-        <p class="hint">${L("조리 중이에요. 결제가 확인되면 배달이 출발해요.","We're cooking. It goes out once payment is verified.")}</p></div>`;
+        <p class="hint">${L("확인되면 바로 조리를 시작해요.","We start cooking as soon as it's verified.")}</p></div>`;
     }
-    if(o.status === "confirmed"){
+    if(stage === "cooked"){
+      body = `<div class="card wait-box"><div style="font-size:42px">🍳</div><b>${L("조리가 끝났어요! 기사님이 곧 출발해요","Your food is ready! A rider is heading out soon")}</b>
+        ${o.eta_min ? `<p class="hint">${L(`약 ${o.eta_min}분 후 도착 예정`, `Arriving in about ${o.eta_min} min`)}</p>` : ""}</div>`;
+    } else if(o.status === "confirmed"){
       body = `<div class="card wait-box"><div style="font-size:42px">👩‍🍳</div><b>${L("주문이 확정되어 조리 중입니다!","Order confirmed — we're cooking!")}</b>
         ${pick ? `<p class="hint">${L("준비되면 이 화면과 채팅으로 알려드려요","We will tell you here when it is ready")}</p>` : ""}
         ${o.eta_min ? `<p class="hint">${L(`약 ${o.eta_min}분 후 도착 예정`, `Arriving in about ${o.eta_min} min`)}</p>` : ""}</div>`;
@@ -1319,7 +1327,7 @@ function openTracker(id, opts = {}){
       body = `<div class="card wait-box"><div style="font-size:42px">🏃</div><b>${L("픽업 준비 완료! 가게로 와주세요","Your order is ready for pickup!")}</b>
         <p class="hint">📍 ${esc(storeAddr())} · <a href="${storeMap()}" target="_blank" rel="noopener">${L("지도 보기","Open map")}</a>${!online ? `<br>${L(`매장에서 현금 ${peso(o.total)}`, `Pay ${peso(o.total)} in cash at the store`)}` : ""}</p></div>`;
     } else if(o.status === "delivering"){
-      body = `<div class="card wait-box"><div style="font-size:42px">🛵</div><b>${L("배달 출발했습니다!","Your order is on the way!")}</b>
+      body = `<div class="card wait-box"><div style="font-size:42px">${stage === "arrived" ? "📍" : "🛵"}</div><b>${stage === "arrived" ? L("기사님이 도착했어요! 나와서 받아주세요","Your rider has arrived! Please come out") : L("배달 출발했습니다!","Your order is on the way!")}</b>
         ${!online ? `<p class="hint">${L(`현금 ${peso(o.total)} 준비해주세요`, `Please prepare ${peso(o.total)} in cash`)}</p>` : ""}</div>
         ${o.tracking_url ? `<a class="primary-btn track-btn" href="${esc(o.tracking_url)}" target="_blank" rel="noopener">📍 ${L("배달 위치 확인","Track my rider")}</a>` : ""}`;
     }

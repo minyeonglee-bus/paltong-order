@@ -328,8 +328,8 @@ function paintDuty(){
 
 /* ---------------- 주문 ---------------- */
 const ST = {
-  accepted:["주문 접수", "Accepted", "#2a9d8f"], awaiting_payment:["조리 중·입금 대기", "Cooking · awaiting payment", "#d33d2a"], receipt_submitted:["결제 확인 중", "Checking payment", "#7a5cd3"],
-  confirmed:["준비 중 · 출발 대기", "Ready to pick up", "#2f8f4e"], delivering:["배달 중", "On the way", "#2a6fd3"], done:["배달 완료", "Delivered", "#6b6b6b"], cancelled:["취소됨", "Cancelled", "#9c8a7a"], new:["확인 중", "New", "#e5a731"],
+  accepted:["주문 접수", "Accepted", "#2a9d8f"], awaiting_payment:["입금 대기", "Awaiting payment", "#d33d2a"], receipt_submitted:["결제 확인 중", "Checking payment", "#7a5cd3"],
+  confirmed:["조리 중", "Cooking", "#2f8f4e"], delivering:["배달 중", "On the way", "#2a6fd3"], done:["배달 완료", "Delivered", "#6b6b6b"], cancelled:["취소됨", "Cancelled", "#9c8a7a"], new:["확인 중", "New", "#e5a731"],
 };
 async function loadOrders(){
   try{
@@ -360,7 +360,7 @@ function moneyHTML(o){
              : `<div class="money paid"><span>✅ ${T("결제 완료 — 돈 받지 마세요", "Paid — do not collect")}</span><big>${peso(o.total)}</big></div>`;
 }
 function orderHTML(o){
-  const s = o.status === "delivering" && o.arrived_at ? ["배송 도착", "Arrived", "#e07b00"] : (ST[o.status] || [o.status, o.status, "#888"]), live = o.status === "delivering";
+  const s = o.status === "delivering" && o.arrived_at ? ["배송 도착", "Arrived", "#e07b00"] : o.status === "confirmed" && o.cooked_at ? ["🍳 조리 완료 · 픽업하세요", "Food ready · pick up", "#0f766e"] : (ST[o.status] || [o.status, o.status, "#888"]), live = o.status === "delivering";
   const items = (o.items || []).map(i => `${i.svc ? "🎁" : ""}${esc(LANG === "en" ? (i.en || i.name) : i.name)} ×${i.qty}`).join(", ");
   let act;
   if(o.status === "confirmed") act = `<div class="row"><a class="btn ghost" href="${nav(storeLoc || {})}" target="_blank" rel="noopener" ${storeLoc ? "" : "hidden"}>🏪 ${T("가게", "Store")}</a><button class="btn red" data-pick="${o.id}" style="${storeLoc ? "" : "grid-column:1/-1"}">🛵 ${T("픽업·출발", "Picked up · Go")}</button></div>`;

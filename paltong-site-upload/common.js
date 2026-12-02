@@ -275,13 +275,21 @@ function T(ko, en){
 const STATUS = {
   new:               { ko:"주문 확인 중",     en:"Checking order",        color:"#e5a731" },
   accepted:          { ko:"주문 접수",        en:"Order accepted",        color:"#2a9d8f" },
-  awaiting_payment:  { ko:"조리 중·입금 대기", en:"Cooking · awaiting payment", color:"#d33d2a" },
-  receipt_submitted: { ko:"결제 확인 중",     en:"Verifying payment",     color:"#7a5cd3" },
+  awaiting_payment:  { ko:"입금 대기",        en:"Awaiting payment",      color:"#d33d2a" },
+  receipt_submitted: { ko:"입금 확인 중",     en:"Verifying payment",     color:"#7a5cd3" },
   confirmed:         { ko:"조리 중",          en:"Preparing",             color:"#2f8f4e" },
-  delivering:        { ko:"배달 중",          en:"Out for delivery",      color:"#2a6fd3" },
+  cooked:            { ko:"조리 완료",        en:"Food ready",            color:"#0f766e" },   // confirmed + cooked_at (12/2)
+  delivering:        { ko:"배송 중",          en:"Out for delivery",      color:"#2a6fd3" },
+  arrived:           { ko:"배송 도착",        en:"Rider arrived",         color:"#e07b00" },   // delivering + arrived_at
   done:              { ko:"배달 완료",        en:"Delivered",             color:"#6b6b6b" },
   cancelled:         { ko:"취소됨",           en:"Cancelled",             color:"#9c8a7a" },
 };
+/* 주문 단계 (사장님 12/2): 주문 → 입금확인(현금 제외) → 조리중 → 조리완료 → 기사배정 → 배송출발 → 배송도착 → 완료
+   조리완료·배송도착은 상태값이 아니라 cooked_at · arrived_at 으로 표시 (배달K·장부 연동은 그대로) */
+const stageOf = o => !o ? "new"
+  : o.status === "confirmed" && o.cooked_at && o.order_type !== "pickup" ? "cooked"
+  : o.status === "delivering" && o.arrived_at && o.order_type !== "pickup" ? "arrived"
+  : o.status;
 const payInfo = code => CFG.PAYMENTS[code] || (code === "bank" ? { label: "Metrobank", labelEn: "Metrobank" } : { label: code, labelEn: code });   // bank = 예전 주문 표시용 (Metrobank 결제는 없앰)
 /* 주문번호 앞 글자 (40단계): W = 웹사이트 · P = 전화·카카오톡·메세지·바이버 · DK = 외부 기타 · T = 다이닝(홀) */
 const P_CHANNEL_RE = /(전화|카톡|카카오|메세지|메시지|문자|바이버|페이스북|viber|kakao|phone|call|message|sms|facebook)/i;
@@ -948,6 +956,7 @@ function makeSupabaseApi(){
     async adminAccept(id){ unwrap(await sb.rpc("admin_accept", { p_order: id })); },
     async setFeeLink(orderId, fee, url){ return unwrap(await sb.rpc("admin_set_fee", { p_order: orderId, p_fee: fee, p_url: url || "", p_source: "lalamove" })); },
     async startCooking(id){ return unwrap(await sb.rpc("admin_start_cooking", { p_order: id })); },
+    async cookDone(id){ return unwrap(await sb.rpc("admin_cook_done", { p_order: id })); },   // 🍳 조리 완료 (12/2)
     async setFee(orderId, fee){ return unwrap(await sb.rpc("admin_set_fee", { p_order: orderId, p_fee: fee, p_url: "", p_source: "manual" })); },
     async linkFee(orderId, url){ return unwrap(await sb.rpc("admin_link_fee", { p_order: orderId, p_url: url || "" })); },
     async setMemberBirthday(uid, d){ unwrap(await sb.rpc("admin_set_birthday", { p_user: uid, p: d || null })); },
@@ -1024,7 +1033,7 @@ function makeDemoApi(){
     id:o.id, order_no:o.order_no, created_at:o.created_at, status:o.status, items:o.items, subtotal:o.subtotal,
     delivery_fee:o.delivery_fee, total:o.total, cust_name:o.cust_name, cust_phone:o.cust_phone, cust_addr:o.cust_addr,
     memo:o.memo, payment:o.payment, eta_min:o.eta_min, admin_note:o.admin_note, has_receipt:!!o.receipt_path,
-    receipt_at:o.receipt_at, confirmed_at:o.confirmed_at, lat:o.lat??null, lng:o.lng??null, discount:o.discount||0, tip:o.tip||0, store_discount:o.store_discount||0, store_discount_label:o.store_discount_label||null, coupon_title:o.coupon_title||null, user_id:o.user_id||null,
+    receipt_at:o.receipt_at, confirmed_at:o.confirmed_at, cooked_at:o.cooked_at||null, arrived_at:o.arrived_at||null, lat:o.lat??null, lng:o.lng??null, discount:o.discount||0, tip:o.tip||0, store_discount:o.store_discount||0, store_discount_label:o.store_discount_label||null, coupon_title:o.coupon_title||null, user_id:o.user_id||null,
     memo_en:o.memo_en||null, tracking_url:o.tracking_url||null, paid_total:o.paid_total ?? null, extra_receipt_at:o.extra_receipt_at||null,
     fee_source:o.fee_source||null, distance_km:o.distance_km ?? null, items_added_at:o.items_added_at||null,
     order_type:o.order_type||"delivery", scheduled_at:o.scheduled_at||null, zone_name:o.zone_name||null, zone_fee:o.zone_fee ?? null, zone_free_over:o.zone_free_over ?? null, fee_adjusted_at:o.fee_adjusted_at||null,
@@ -1452,9 +1461,9 @@ function makeDemoApi(){
       const o = mut(id, o => { if(o.status !== "new") throw new Error("not allowed"); o.status = "accepted"; });
       const cash = o.payment === "cash";
       await this.botPost(id,
-        (cash ? "✅ 주문이 접수되었습니다! 수정되는 부분이 있으면 다시 안내드리겠습니다. 조리가 시작되면 다시 알려드릴게요." : "✅ 주문이 접수되었습니다! 수정되는 부분이 있으면 다시 안내드리겠습니다. 조리가 시작되면 입금 부탁드립니다.")
+        (cash ? "✅ 주문이 접수되었습니다! 수정되는 부분이 있으면 다시 안내드리겠습니다. 조리가 시작되면 다시 알려드릴게요." : "✅ 주문이 접수되었습니다! 수정되는 부분이 있으면 다시 안내드리겠습니다. 곧 입금 안내를 드리고, 입금이 확인되면 바로 조리를 시작합니다.")
           + (o.scheduled_at ? "\n⏰ 예약 시간 " + schedLabel(o.scheduled_at, "ko") : ""),
-        (cash ? "✅ Your order is accepted! We will let you know if anything changes, and when cooking starts." : "✅ Your order is accepted! We will let you know if anything changes. Please pay once cooking starts.")
+        (cash ? "✅ Your order is accepted! We will let you know if anything changes, and when cooking starts." : "✅ Your order is accepted! We will let you know if anything changes. Payment details are coming — we start cooking as soon as your payment is confirmed.")
           + (o.scheduled_at ? "\n⏰ Scheduled for " + schedLabel(o.scheduled_at, "en") : ""));
     },
     async startCooking(id){
@@ -1463,9 +1472,14 @@ function makeDemoApi(){
       const pk = o.order_type === "pickup";
       if(o.payment === "cash") await this.botPost(id, `👩‍🍳 조리를 시작했습니다! 최종 금액 ₱${o.total} — ${pk ? "찾으러 오실 때 현금으로 결제해주세요." : "현금으로 준비해주세요."}`,
         `👩‍🍳 We started cooking! Total ₱${o.total} — ${pk ? "please pay in cash when you pick up." : "please prepare cash."}`);
-      else await this.botPost(id, `👩‍🍳 조리를 시작했습니다! 최종 금액 ₱${o.total}을 입금 부탁드립니다. 주문 화면에서 계좌를 확인하고 영수증을 올려주세요.`,
-        `👩‍🍳 We started cooking! Please send ₱${o.total} and upload the receipt on your order page.`);
+      else await this.botPost(id, `💳 최종 금액 ₱${o.total}을 입금 부탁드립니다. 주문 화면에서 계좌를 확인하고 영수증을 올려주세요. 입금이 확인되면 바로 조리를 시작합니다!`,
+        `💳 Please send ₱${o.total} and upload the receipt on your order page. We start cooking as soon as your payment is confirmed!`);
       return { status:o.status, total:o.total };
+    },
+    async cookDone(id){
+      const o = mut(id, o => { if(o.status !== "confirmed") throw new Error("not_cooking:" + o.status); if(!o.cooked_at) o.cooked_at = new Date().toISOString(); });
+      if(o.order_type !== "pickup") await this.botPost(id, "🍳 조리가 끝났어요! 기사님이 배정되면 바로 출발합니다.", "🍳 Your food is ready! It goes out as soon as a rider is assigned.");
+      return { cooked_at: o.cooked_at };
     },
     async linkFee(orderId, url){
       const o = all().find(x => x.id === orderId); if(!o) throw new Error("not found");
@@ -1655,5 +1669,5 @@ function contactHTML(){
     CFG.VIBER_PHONE ? `Viber·WhatsApp: <a href="https://wa.me/${num(CFG.VIBER_PHONE)}" target="_blank" rel="noopener"><b>${esc(CFG.VIBER_PHONE)}</b></a>` : ""].filter(Boolean).join("<br>");
 }
 window.PT = { PROMO_SOJU, promoSojuOn, sojuPromo, deviceKey, deviceFp, isPrivateMode, phoneFake, contactLines, contactHTML, PRINT_SETS, PRINT_SETS_EN, KIND_LABEL, printKinds, manilaDay, bizDay, bizStart, DAY_START_HOUR, orderDay, get menuCfgActive(){ return menuCfgActive; }, loadMenuData, exportMenu, priceSig, politeKo, CATS, get menuOv(){ return menuOv; }, applyMenuOverrides, cleanForTranslate, setTranslateKey, googleTranslate, splitKoEn, msgText, schedLabel, menuToEnglish, matchZone, zoneFee, phoneMask, phoneValue, phoneOk, phoneDigits, phoneFmt, englishOnly, EN_NAME, EN_ADDR, hasHangul, stampRewards, stampText, isMemberPhone, normPhone, phoneEmail, prettyPhone, couponDiscount, couponValue, couponFace, couponsFace, couponCond, couponUsable, COUPON_KINDS, couponKind, stackKey, stackMax, couponStackOk, couponsDiscount, bestCoupons, stackRulesText, repriceLine, setNoSale, get noSale(){ return noSale; }, setJtvPlaces, isJtvAt, jtvPicks, errMsg, CFG, MENU, ITEM_BY_ID, esc, peso, ls, L, T, setLang, get LANG(){ return LANG; },
-  orderPrefix, orderCode, isDine, inClosingWindow, isSvc, svcValue, riderPhone, riderEmail, STATUS, payInfo, isOnlinePay, lineName, lineOpt, optList, optLine, optChips, shortName, unitBreak, compressImage, api, DEMO, receiptDoc, printReceipt, toast };
+  orderPrefix, orderCode, isDine, inClosingWindow, isSvc, svcValue, riderPhone, riderEmail, STATUS, stageOf, payInfo, isOnlinePay, lineName, lineOpt, optList, optLine, optChips, shortName, unitBreak, compressImage, api, DEMO, receiptDoc, printReceipt, toast };
 })();
