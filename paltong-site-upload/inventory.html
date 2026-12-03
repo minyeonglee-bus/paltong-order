@@ -76,6 +76,7 @@ const CATS = { korea:"🇰🇷 한국 or 한국업체 주문 — 컨테이너 ·
 /* 보고(주문톡) 제목 */
 const REP_T = { korea:"Korean supplier — Containers", korea_drink:"Korean supplier — Drinks", container:"Containers", dry:"Dry stock", frozen:"Frozen stock", chicken:"Chicken frozen", drink:"Drinks (local)" };
 const BOXCATS = ["dry", "korea"];
+const KR_CATS = ["korea", "korea_drink"];   // 한국구매 = 사장님 주문, 직원 주문 목록에서 빠짐
 /* 세는 법 설명 (실사 화면) */
 const CAT_HINT = {
   korea:"📦 box + plastic 으로 세기 (1 plastic = 용기 100개) · Count boxes + plastics (1 plastic = 100 pcs)",
@@ -86,7 +87,7 @@ const CAT_HINT = {
   korea_drink:"🥫 캔·병 개수 · Count cans / bottles",
   drink:"🥫 캔·병 개수 · Count cans / bottles"
 };
-const rowHint = i => i.unit === "bowl" ? "🥣 볼 개수, 반 볼 0.5 · bowls, half = 0.5" : i.unit === "kg" ? "⚖️ kg (예 2.5 · e.g. 2.5)" : (i.cat === "frozen" && i.unit === "pack") ? "뜯은 팩 0.5 · opened = 0.5" : "";
+const rowHint = i => i.unit === "slice" ? "🧀 장 단위로 세기 (1팩 = 100장) · count SLICES (1 pack = 100)" : i.unit === "bowl" ? "🥣 볼 개수, 반 볼 0.5 · bowls, half = 0.5" : i.unit === "kg" ? "⚖️ kg (예 2.5 · e.g. 2.5)" : (i.cat === "frozen" && i.unit === "pack") ? "뜯은 팩 0.5 · opened = 0.5" : "";
 const KIND = { order:"🧾 주문 Order", count:"✍️ 실사 Count", in:"📥 입고 In", waste:"🗑 버림 Waste", adjust:"✏️ 조정 Adjust" };
 let items = [], recipes = [], tab = "stock", menu = [], since = {}, todayIns = [], inFocus = "", cDraft = {};
 const who = () => localStorage.getItem("inv_name") || "";
@@ -169,7 +170,13 @@ function render(){ ({ stock:renderStock, in:renderIn, count:renderCount, hist:re
 function renderStock(){
   const act = items.filter(i => i.active), out = act.filter(i => !isFlag(i) && Number(i.qty) <= 0 && i.counted_at), low = act.filter(i => isLow(i) && Number(i.qty) > 0), need = act.filter(i => isFlag(i) && i.need_order);
   let h = "";
-  if(out.length || low.length || need.length) h += `<div class="alert">${need.length ? `<b>🛒 주문필요 · Need to order:</b> ${need.map(i => esc(i.name)).join(", ")}<br>` : ""}${out.length ? `<b>❌ No stock:</b> ${out.map(i => esc(i.name)).join(", ")}<br>` : ""}${low.length ? `<b>⚠️ 부족 · Low:</b> ${low.map(i => `${esc(i.name)} ${fmt(i.qty)}`).join(", ")}` : ""}</div>`;
+  /* 🛒 주문할 것 (한국구매 제외) — 직원이 주문하고 ✓주문함, 📥 입고 들어오면 자동으로 지워짐 (12/4 사장님 요청) */
+  const isKr = i => KR_CATS.includes(i.cat), all = [...need, ...out, ...low];
+  const toOrder = all.filter(i => !isKr(i)), kr = all.filter(isKr);
+  if(toOrder.length) h += `<div class="sec">🛒 주문할 것 · To order (${toOrder.filter(i => !i.ordered_at).length})</div><div class="card" style="border-color:var(--red)">` + toOrder.map(i => `<div class="row" style="grid-template-columns:1fr auto"><div class="nm"><b>${esc(i.name)}</b>${!isFlag(i) && Number(i.qty) <= 0 ? '<span class="tag r">No stock</span>' : isFlag(i) ? '<span class="tag r">주문필요</span>' : '<span class="tag y">Low</span>'}
+      <div class="s">${esc(i.name_ko || "")}${isFlag(i) ? "" : ` · 남음 · left ${esc(qtyTxt(i))}`}${i.ordered_at ? ` · <b style="color:var(--green)">✓ 주문함 · ordered ${esc(i.ordered_by || "")} ${tm(i.ordered_at)}</b>` : ""}</div></div>
+      ${i.ordered_at ? `<button class="btn sm" data-unord="${i.id}">취소 · Undo</button>` : `<button class="btn sm green" data-ord="${i.id}">✓ 주문함 · Ordered</button>`}</div>`).join("") + `</div><p class="hint">주문했으면 ✓ 누르기. 물건 오면 📥 입고에 넣으면 목록에서 빠져요 · Tap ✓ after ordering; it clears when the delivery is put in 📥 Stock In.</p>`;
+  if(kr.length) h += `<div class="alert" style="background:var(--surface);border-color:var(--line)"><b>🇰🇷 한국 구매 (사장님) · Korea (owner):</b> ${kr.map(i => `${esc(i.name)} ${isFlag(i) ? "" : esc(qtyTxt(i))}`).join(", ")}</div>`;
   h += `<div style="display:flex;gap:6px;flex-wrap:wrap;margin:6px 0"><button class="btn" id="copyRep">📋 주문톡용 복사 · Copy report</button><button class="btn green" id="goIn">📥 입고 넣기 · Stock in</button><button class="btn" id="goCount">✍️ 지금 세기 · Count now</button></div>
     <p class="hint">📦 물건 들어오면 무조건 📥 입고 먼저, 그 다음 세기 · Deliveries → 📥 Stock In first, then count.</p>
     <p class="hint">🔄 = 주문 들어오면 자동으로 빠짐 · auto-deducted by orders. 나머지는 실사로만 바뀜 · others change only by count.</p>`;
@@ -190,6 +197,13 @@ function renderStock(){
   /* ＋ 는 바로 저장하지 않고 📥 입고 칸으로 (입고는 무조건 입고 칸에서, 12/4 사장님 요청) */
   document.querySelectorAll("[data-in]").forEach(b => b.onclick = () => { inFocus = b.dataset.in; goTab("in"); });
   document.querySelectorAll("[data-out]").forEach(b => b.onclick = () => quickMove(b.dataset.out, -1));
+  document.querySelectorAll("[data-ord],[data-unord]").forEach(b => b.onclick = async () => {
+    const on = !!b.dataset.ord, id = b.dataset.ord || b.dataset.unord, n = who() || askWho(); if(!n) return;
+    if(!on && !confirm("주문함 취소할까요? · Undo ordered?")) return;
+    try{ un(await sb.from("inv_items").update({ ordered_at: on ? new Date().toISOString() : null, ordered_by: on ? n : null }).eq("id", id));
+      await load(); render(); toast(on ? "✓ 주문함 · Ordered" : "취소 · Undone"); }
+    catch(e){ toast("실패 · " + (e.message || e), 4000); }
+  });
   bindFlags();
 }
 /* ☑️ 주문필요 체크박스 (치킨 냉동 등) — 누르면 바로 저장 */
