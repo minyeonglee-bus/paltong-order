@@ -52,6 +52,7 @@
     <div><button class="btn sm" id="refresh">↻</button> <a class="btn sm" href="/admin" style="text-decoration:none">← 주문</a></div></div>
   <div class="tabs">
     <button class="tabb sel" data-t="stock">재고 · Stock</button>
+    <button class="tabb" data-t="in">📥 입고 · Stock In</button>
     <button class="tabb" data-t="count">✍️ 실사 · Count</button>
     <button class="tabb" data-t="hist">기록 · History</button>
     <button class="tabb" data-t="recipe">⚙ 레시피 · Recipes</button>
@@ -87,7 +88,7 @@ const CAT_HINT = {
 };
 const rowHint = i => i.unit === "bowl" ? "🥣 볼 개수, 반 볼 0.5 · bowls, half = 0.5" : i.unit === "kg" ? "⚖️ kg (예 2.5 · e.g. 2.5)" : (i.cat === "frozen" && i.unit === "pack") ? "뜯은 팩 0.5 · opened = 0.5" : "";
 const KIND = { order:"🧾 주문 Order", count:"✍️ 실사 Count", in:"📥 입고 In", waste:"🗑 버림 Waste", adjust:"✏️ 조정 Adjust" };
-let items = [], recipes = [], tab = "stock", menu = [], since = {};
+let items = [], recipes = [], tab = "stock", menu = [], since = {}, todayIns = [], inFocus = "", cDraft = {};
 const who = () => localStorage.getItem("inv_name") || "";
 const askWho = () => { let n = who(); if(!n){ n = (prompt("이름 · Your name") || "").trim(); if(n) localStorage.setItem("inv_name", n); } return n; };
 
@@ -127,6 +128,9 @@ async function load(){
   recipes = un(await sb.from("inv_recipes").select("*").order("item_id").order("id"));
   // 마지막 실사 이후 주문으로 빠진 양
   const mv = un(await sb.from("inv_moves").select("item_id,delta,kind,created_at").eq("kind", "order").gte("created_at", new Date(Date.now() - 14 * 864e5).toISOString()));
+  // 오늘 입고 (실사 전에 확인용)
+  const d0 = new Date(); d0.setHours(0, 0, 0, 0);
+  todayIns = un(await sb.from("inv_moves").select("*").eq("kind", "in").gte("created_at", d0.toISOString()).order("created_at", { ascending:false }));
   since = {};
   items.forEach(i => since[i.id] = mv.filter(m => m.item_id === i.id && (!i.counted_at || m.created_at > i.counted_at)).reduce((a, m) => a - Number(m.delta), 0));
 }
@@ -137,6 +141,7 @@ async function start(){
 }
 $("refresh").onclick = async () => { await load(); render(); toast("↻"); };
 document.querySelectorAll(".tabb").forEach(b => b.onclick = () => { tab = b.dataset.t; document.querySelectorAll(".tabb").forEach(x => x.classList.toggle("sel", x === b)); render(); });
+const goTab = t => document.querySelector(`[data-t="${t}"]`).click();
 
 const BIG_DIFF = 10;   // 재고 세기: 앱 숫자와 이만큼 넘게 차이 나면 확인
 /* 이 이상 차이 나면 이유 적기: kg·l 은 0.2, 묶음(bundle)은 낱개 1개, 나머지 1 */
@@ -158,14 +163,15 @@ function qtyTxt(i, q = i.qty, html = false){
 }
 const auto = i => (i.per_unit != null || !i.use_unit) && recipes.some(r => r.item_id === i.id);
 const isLow = i => !isFlag(i) && i.low_at != null && Number(i.qty) <= Number(i.low_at);
-function render(){ ({ stock:renderStock, count:renderCount, hist:renderHist, recipe:renderRecipe })[tab](); }
+function render(){ ({ stock:renderStock, in:renderIn, count:renderCount, hist:renderHist, recipe:renderRecipe })[tab](); }
 
 /* ---------- 재고 ---------- */
 function renderStock(){
   const act = items.filter(i => i.active), out = act.filter(i => !isFlag(i) && Number(i.qty) <= 0 && i.counted_at), low = act.filter(i => isLow(i) && Number(i.qty) > 0), need = act.filter(i => isFlag(i) && i.need_order);
   let h = "";
   if(out.length || low.length || need.length) h += `<div class="alert">${need.length ? `<b>🛒 주문필요 · Need to order:</b> ${need.map(i => esc(i.name)).join(", ")}<br>` : ""}${out.length ? `<b>❌ No stock:</b> ${out.map(i => esc(i.name)).join(", ")}<br>` : ""}${low.length ? `<b>⚠️ 부족 · Low:</b> ${low.map(i => `${esc(i.name)} ${fmt(i.qty)}`).join(", ")}` : ""}</div>`;
-  h += `<div style="display:flex;gap:6px;flex-wrap:wrap;margin:6px 0"><button class="btn" id="copyRep">📋 주문톡용 복사 · Copy report</button><button class="btn" id="goCount">✍️ 지금 세기 · Count now</button></div>
+  h += `<div style="display:flex;gap:6px;flex-wrap:wrap;margin:6px 0"><button class="btn" id="copyRep">📋 주문톡용 복사 · Copy report</button><button class="btn green" id="goIn">📥 입고 넣기 · Stock in</button><button class="btn" id="goCount">✍️ 지금 세기 · Count now</button></div>
+    <p class="hint">📦 물건 들어오면 무조건 📥 입고 먼저, 그 다음 세기 · Deliveries → 📥 Stock In first, then count.</p>
     <p class="hint">🔄 = 주문 들어오면 자동으로 빠짐 · auto-deducted by orders. 나머지는 실사로만 바뀜 · others change only by count.</p>`;
   for(const c of Object.keys(CATS)){
     const list = act.filter(i => i.cat === c); if(!list.length) continue;
@@ -180,8 +186,9 @@ function renderStock(){
     }).join("") + `</div>`;
   }
   $("view").innerHTML = h;
-  $("copyRep").onclick = copyReport; $("goCount").onclick = () => document.querySelector('[data-t="count"]').click();
-  document.querySelectorAll("[data-in]").forEach(b => b.onclick = () => quickMove(b.dataset.in, 1));
+  $("copyRep").onclick = copyReport; $("goCount").onclick = () => goTab("count"); $("goIn").onclick = () => goTab("in");
+  /* ＋ 는 바로 저장하지 않고 📥 입고 칸으로 (입고는 무조건 입고 칸에서, 12/4 사장님 요청) */
+  document.querySelectorAll("[data-in]").forEach(b => b.onclick = () => { inFocus = b.dataset.in; goTab("in"); });
   document.querySelectorAll("[data-out]").forEach(b => b.onclick = () => quickMove(b.dataset.out, -1));
   bindFlags();
 }
@@ -223,9 +230,67 @@ async function quickMove(id, sign){
   catch(e){ toast("실패 · " + (e.message || e), 4000); }
 }
 
+/* ---------- 입고 (12/4 사장님 요청: 들어온 물건은 무조건 여기 → 그 다음 실사) ---------- */
+const tm = s => new Date(s).toLocaleString("ko-KR", { month:"numeric", day:"numeric", hour:"2-digit", minute:"2-digit" });
+const itemNm = id => (items.find(i => i.id === id) || {}).name || id;
+function inInputs(i){
+  const inp = (k, w, ph) => `<input class="n" style="width:${w}px" inputmode="decimal" data-${k}="${i.id}" placeholder="${ph}">`;
+  if(isBundle(i)) return `${inp("ib", 64, "0")}<span class="hint">${esc(i.unit)}</span>${inp("iu", 64, "0")}<span class="hint">${esc(i.use_unit || "pcs")}</span>`;
+  if(hasBox(i)) return `${inp("ib", 64, "0")}<span class="hint">box</span>${inp("iu", 64, "0")}<span class="hint">${esc(i.unit)}</span>`;
+  return `${inp("iu", 76, "0")}<span class="hint">${esc(i.unit)}</span>`;
+}
+function inQty(i){
+  const v = k => { const el = document.querySelector(`[data-${k}="${i.id}"]`); return el && el.value.trim() !== "" ? Number(el.value) : null; };
+  const b = v("ib"), u = v("iu");
+  if(b == null && u == null) return null;
+  if([b, u].some(x => x != null && !(x >= 0))) return NaN;
+  if(isBundle(i)) return (b || 0) + (u || 0) / Number(i.per_unit);
+  if(hasBox(i)) return (b || 0) * Number(i.box_size) + (u || 0);
+  return u || 0;
+}
+function renderIn(){
+  let h = `<div class="alert"><b>📥 들어온 물건은 무조건 여기에 먼저 넣기</b><br>All deliveries go here FIRST.<br>① 입고 저장 → ② ✍️ 실사 · ① Save stock in → ② Count</div>
+    <div class="grid2"><div><label class="f">이름 · Name</label><input class="t" id="iWho" value="${esc(who())}"></div>
+      <div><label class="f">어디서 · From (supplier / receipt)</label><input class="t" id="iNote" placeholder="e.g. S&R, Korean mart"></div></div>
+    <p class="hint">들어온 양만 넣기 (지금 있는 총량 아님) · Enter only what ARRIVED, not the total on hand.</p>`;
+  for(const c of Object.keys(CATS)){
+    const list = items.filter(i => i.active && i.cat === c && !isFlag(i)); if(!list.length) continue;
+    h += `<div class="sec">${CATS[c]}</div><div class="card">` + list.map(i => `<div class="row" style="grid-template-columns:1fr auto" data-irow="${i.id}"><div class="nm"><b>${esc(i.name)}</b><div class="s">${esc(i.name_ko || "")} · 지금 앱 · app ${esc(qtyTxt(i))}</div>${isBundle(i) ? `<div class="s">1 ${esc(i.unit)} = ${fmt(i.per_unit)} ${esc(i.use_unit || "pcs")}</div>` : hasBox(i) ? `<div class="s">1 box = ${fmt(i.box_size)} ${esc(i.unit)}</div>` : ""}</div>
+      <div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap;justify-content:flex-end">${inInputs(i)}</div></div>`).join("") + `</div>`;
+  }
+  h += `<button class="btn green" id="iSave" style="width:100%;margin-top:14px;padding:13px">📥 입고 저장 · Save stock in</button><div id="iRes"></div>
+    <div class="sec">오늘 입고 · Today's stock in (${todayIns.length})</div>
+    <div class="card">${todayIns.length ? `<table class="h">${todayIns.map(m => `<tr><td style="white-space:nowrap">${tm(m.created_at)}</td><td><b>${esc(itemNm(m.item_id))}</b><br><span class="hint">${esc(m.by_name || "")}${m.note ? " · " + esc(m.note) : ""}</span></td><td class="pos" style="text-align:right;white-space:nowrap">+${(() => { const it = items.find(i => i.id === m.item_id); return it ? esc(qtyTxt(it, m.delta)) : fmt(m.delta); })()}</td></tr>`).join("")}</table>` : `<div class="hint" style="padding:10px 12px">아직 없음 · none yet</div>`}</div>`;
+  $("view").innerHTML = h;
+  if(inFocus){ const row = document.querySelector(`[data-irow="${inFocus}"]`); inFocus = "";
+    if(row){ row.scrollIntoView({ block:"center" }); row.style.background = "rgba(224,170,40,.18)"; const el = row.querySelector("input"); if(el) el.focus(); } }
+  $("iSave").onclick = async () => {
+    const n = $("iWho").value.trim(); if(!n) return toast("이름 · Name"); localStorage.setItem("inv_name", n);
+    const rows = [];
+    for(const i of items.filter(x => x.active && !isFlag(x))){
+      const q = inQty(i); if(q == null) continue;
+      if(!(q >= 0)) return toast(`${i.name}: 숫자만 · numbers only`);
+      if(q > 0) rows.push({ i, q });
+    }
+    if(!rows.length) return toast("들어온 양을 넣어주세요 · Enter quantities");
+    if(!confirm(`📥 입고 · Stock in\n\n${rows.map(r => `${r.i.name} +${qtyTxt(r.i, r.q)}`).join("\n")}\n\n맞나요? · Correct?`)) return;
+    const from = $("iNote").value.trim(), note = "📥 입고" + (from ? " · " + from : "");
+    $("iSave").disabled = true; const ok = [];
+    for(const r of rows){ try{ un(await sb.rpc("inv_move", { p_item:r.i.id, p_delta:r.q, p_kind:"in", p_by:n, p_note:note })); ok.push(r); }catch(e){ toast(`${r.i.name}: 실패 · ` + (e.message || e), 4000); } }
+    await load(); renderIn();
+    $("iRes").innerHTML = `<div class="alert" style="background:var(--surface)"><b>✅ ${ok.length}개 입고 저장 · saved</b><br>${ok.map(r => `${esc(r.i.name)} +${esc(qtyTxt(r.i, r.q))}`).join("<br>")}<br><button class="btn red" id="iNext" style="width:100%;margin-top:8px">② ✍️ 이제 실사하기 · Now count</button></div>`;
+    $("iNext").onclick = () => goTab("count");
+    $("iRes").scrollIntoView({ block:"center" });
+  };
+}
+
 /* ---------- 실사 ---------- */
+const IN_WORDS = /re-?stock|stock ?in|deliver|arriv|receiv|bought|purchas|입고|들어[옴왔온]|배달 ?옴|샀/i;
 function renderCount(){
-  let h = `<p class="hint">센 숫자만 넣고 저장 (빈칸은 그대로) · Enter what you counted, leave blank to skip. 차이는 기록에 남아요 · differences are logged.</p>
+  let h = `<div class="alert" style="${todayIns.length ? "background:var(--surface);border-color:var(--line)" : ""}"><b>① 📥 입고 먼저!</b> 오늘 들어온 물건 있으면 입고 칸에 먼저 넣고 세세요 · Stock in FIRST, then count.<br>
+      오늘 입고 · today: <b>${todayIns.length ? todayIns.length + "건 · " + esc([...new Set(todayIns.map(m => itemNm(m.item_id)))].join(", ")) : "없음 · none"}</b>
+      <button class="btn sm green" id="cGoIn" style="margin-left:6px">📥 입고 · Stock in</button></div>
+    <p class="hint">센 숫자만 넣고 저장 (빈칸은 그대로) · Enter what you counted, leave blank to skip. 차이는 기록에 남아요 · differences are logged.</p>
     <label class="f">이름 · Name</label><input class="t" id="cWho" value="${esc(who())}">`;
   for(const c of Object.keys(CATS)){
     const list = items.filter(i => i.active && i.cat === c); if(!list.length) continue;
@@ -243,8 +308,16 @@ function renderCount(){
   setTimeout(bindFlags, 0);
   h += `<button class="btn red" id="cSave" style="width:100%;margin-top:14px;padding:13px">저장 · Save count</button><div id="cRes"></div>`;
   $("view").innerHTML = h;
+  $("cGoIn").onclick = () => goTab("in");
+  /* 입고 칸 갔다 와도 센 숫자 안 지워지게 */
+  document.querySelectorAll("[data-c],[data-cb],[data-cbu],[data-cpc]").forEach(x => {
+    const a = [...x.attributes].find(a => /^data-c/.test(a.name)), k = a.name + ":" + a.value;
+    if(cDraft[k] != null) x.value = cDraft[k];
+    x.addEventListener("input", () => { cDraft[k] = x.value; });
+  });
   $("cSave").onclick = async () => {
     const n = $("cWho").value.trim(); if(!n) return toast("이름 · Name"); localStorage.setItem("inv_name", n);
+    if(!confirm(`① 📥 오늘 들어온 물건, 입고 칸에 다 넣었나요?\nDid you enter ALL deliveries in 📥 Stock In first?\n\n오늘 입고 · today: ${todayIns.length ? todayIns.length + "건" : "없음 · none"}\n\n확인 · OK = 네, 실사 저장 · yes, save count\n취소 · Cancel = 입고 먼저 · go to Stock In`)) return goTab("in");
     const val = sel => { const el = document.querySelector(sel); return el && el.value.trim() !== "" ? Number(el.value) : null; };
     const rows = [];
     for(const i of items.filter(x => x.active && !isFlag(x))){
@@ -263,11 +336,12 @@ function renderCount(){
       rows.push({ i, total:(b || 0) * size + (u || 0) });
     }
     if(!rows.length) return toast("숫자를 넣어주세요 · Enter counts");
-    /* 앱 숫자와 10 넘게 차이 → 늘었으면 입고로 넣기, 줄었으면 다시 확인 (12/3 사장님 요청) */
+    /* 앱 숫자와 10 넘게 차이 → 늘었으면 저장 막고 📥 입고 칸으로 (12/4: 입고는 무조건 입고 칸), 줄었으면 다시 확인 */
     for(const r of rows.filter(r => r.total != null)){
       const d = r.total - Number(r.i.qty), u = r.i.unit || "";
       if(d > BIG_DIFF){
-        r.inQty = confirm(`📦 ${r.i.name}\n앱 · app ${fmt(r.i.qty)} → 센 숫자 · counted ${fmt(r.total)} (+${fmt(d)} ${u})\n\n물건이 들어왔나요? 입고로 넣으세요.\nDid new stock arrive? Record it as Stock IN.\n\n확인 · OK = +${fmt(d)} 입고 · Stock IN\n취소 · Cancel = 그냥 숫자만 맞추기 · just fix count`) ? d : 0;
+        alert(`📦 ${r.i.name}\n앱 · app ${fmt(r.i.qty)} → 센 숫자 · counted ${fmt(r.total)} (+${fmt(d)} ${u})\n\n너무 많이 늘었어요. 들어온 물건은 📥 입고 칸에 먼저 넣고 다시 저장하세요. (센 숫자는 그대로 남아요)\nToo much more than the app. Enter the delivery in 📥 Stock In first, then save again. (Your counts are kept.)`);
+        return goTab("in");
       } else if(d < -BIG_DIFF){
         if(!confirm(`⚠️ ${r.i.name}\n앱 · app ${fmt(r.i.qty)} → 센 숫자 · counted ${fmt(r.total)} (${fmt(d)} ${u})\n\n많이 모자라요. 다시 세어 봤나요?\nBig shortage. Did you count again?\n\n확인 · OK = 저장 · save   취소 · Cancel = 다시 세기 · recount`)){
           const el = document.querySelector(`[data-c="${r.i.id}"],[data-cbu="${r.i.id}"]`); if(el) el.focus();
@@ -276,25 +350,29 @@ function renderCount(){
       }
     }
     /* 판매(자동 차감) 후 앱 숫자와 다르면 이유 필수 (12/3 사장님 요청) → inv_moves.note 에 저장 */
-    for(const r of rows.filter(r => r.total != null && !r.inQty)){
+    for(const r of rows.filter(r => r.total != null)){
       const d = r.total - Number(r.i.qty);
       if(Math.abs(d) < reasonMin(r.i)) continue;
       let why = "";
       while(!why){
-        const a = prompt(`✍️ ${r.i.name}\n앱 · app ${fmt(r.i.qty)} → 센 숫자 · counted ${fmt(r.total)} (${d > 0 ? "+" : ""}${fmt(d)} ${r.i.unit || ""})\n\n왜 차이가 나나요? 꼭 적어주세요.\nWhy is it different? Required.\n(예: 입고 안 넣음 / 폐기 안 넣음 / 직원 식사 / 서비스 / 잘못 셈 / 모름\n e.g. stock in not entered / waste not entered / staff meal / free item / miscount / don't know)`, "");
+        const a = prompt(`✍️ ${r.i.name}\n앱 · app ${fmt(r.i.qty)} → 센 숫자 · counted ${fmt(r.total)} (${d > 0 ? "+" : ""}${fmt(d)} ${r.i.unit || ""})\n\n왜 차이가 나나요? 꼭 적어주세요.\nWhy is it different? Required.\n(예: 폐기 안 넣음 / 직원 식사 / 서비스 / 잘못 셈 / 모름\n e.g. waste not entered / staff meal / free item / miscount / don't know)\n\n📦 입고(restock)는 이유가 아니에요 → 📥 입고 칸에 넣기\nRestock is not a reason → use 📥 Stock In`, "");
         if(a == null) return toast(`${r.i.name}: 이유를 적어야 저장돼요 · reason needed to save`, 4000);
         why = a.trim();
+        if(why && IN_WORDS.test(why)){
+          alert(`📦 ${r.i.name}\n들어온 물건은 📥 입고 칸에 먼저 넣어주세요. 그다음 다시 저장 (센 숫자는 그대로 남아요).\nPut deliveries in 📥 Stock In first, then save again (counts are kept).`);
+          return goTab("in");
+        }
       }
       r.why = why;
     }
-    $("cSave").disabled = true; const diffs = [], ins = [];
+    $("cSave").disabled = true; const diffs = [];
     for(const r of rows.filter(r => r.setBox)){ try{ un(await sb.from("inv_items").update({ box_size:r.setBox, updated_at:new Date().toISOString() }).eq("id", r.i.id)); }catch(e){ toast("실패 · " + (e.message || e), 4000); } }
     const counts = rows.filter(r => r.total != null);
-    for(const r of counts){ try{ if(r.inQty){ un(await sb.rpc("inv_move", { p_item:r.i.id, p_delta:r.inQty, p_kind:"in", p_by:n, p_note:"재고 세기 중 입고 · stock in at count" })); ins.push([r.i.id, r.inQty]); }
+    for(const r of counts){ try{
       const d = un(await sb.rpc("inv_count", { p_item:r.i.id, p_counted:r.total, p_by:n, p_note:r.why ? "차이 이유 · reason: " + r.why : null })); if(Math.abs(d) > 1e-6) diffs.push([r.i.id, d]); }catch(e){ toast("실패 · " + (e.message || e), 4000); } }
     await load(); $("cSave").disabled = false;
-    $("cRes").innerHTML = `<div class="alert" style="background:var(--surface)"><b>✅ ${counts.length}개 저장 · saved</b>${ins.length ? "<br>📦 입고 · Stock IN: " + ins.map(([id, q]) => `${esc((items.find(i => i.id === id) || {}).name || id)} +${fmt(q)}`).join(", ") : ""}${diffs.length ? "<br>앱과 차이 · Difference vs app:<br>" + diffs.map(([id, d]) => `${esc((items.find(i => i.id === id) || {}).name || id)}: <span class="${d > 0 ? "pos" : "neg"}">${d > 0 ? "+" : ""}${fmt(d)}</span>`).join("<br>") : "<br>앱 숫자와 같음 · matches the app"}</div>`;
-    document.querySelectorAll("[data-c],[data-cb],[data-cbu],[data-cpc]").forEach(x => x.value = "");
+    $("cRes").innerHTML = `<div class="alert" style="background:var(--surface)"><b>✅ ${counts.length}개 저장 · saved</b>${diffs.length ? "<br>앱과 차이 · Difference vs app:<br>" + diffs.map(([id, d]) => `${esc((items.find(i => i.id === id) || {}).name || id)}: <span class="${d > 0 ? "pos" : "neg"}">${d > 0 ? "+" : ""}${fmt(d)}</span>`).join("<br>") : "<br>앱 숫자와 같음 · matches the app"}</div>`;
+    document.querySelectorAll("[data-c],[data-cb],[data-cbu],[data-cpc]").forEach(x => x.value = ""); cDraft = {};
   };
 }
 
