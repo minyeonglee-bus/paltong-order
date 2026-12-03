@@ -138,6 +138,9 @@ async function start(){
 $("refresh").onclick = async () => { await load(); render(); toast("↻"); };
 document.querySelectorAll(".tabb").forEach(b => b.onclick = () => { tab = b.dataset.t; document.querySelectorAll(".tabb").forEach(x => x.classList.toggle("sel", x === b)); render(); });
 
+const BIG_DIFF = 10;   // 재고 세기: 앱 숫자와 이만큼 넘게 차이 나면 확인
+/* 이 이상 차이 나면 이유 적기: kg·l 은 0.2, 묶음(bundle)은 낱개 1개, 나머지 1 */
+const reasonMin = i => /^(kg|l|liter)$/i.test(i.unit || "") ? 0.2 : isBundle(i) ? 1 / Number(i.per_unit) : 1;
 const isBundle = i => i.count_mode === "bundle_pcs" && Number(i.per_unit) > 0;   // 직접 사는 것: plastic(bundle) + pcs
 const isFlag = i => i.count_mode === "flag";   // 체크박스만: 주문필요
 const hasBox = i => !isBundle(i) && BOXCATS.includes(i.cat) && Number(i.box_size) > 0;
@@ -260,12 +263,37 @@ function renderCount(){
       rows.push({ i, total:(b || 0) * size + (u || 0) });
     }
     if(!rows.length) return toast("숫자를 넣어주세요 · Enter counts");
-    $("cSave").disabled = true; const diffs = [];
+    /* 앱 숫자와 10 넘게 차이 → 늘었으면 입고로 넣기, 줄었으면 다시 확인 (12/3 사장님 요청) */
+    for(const r of rows.filter(r => r.total != null)){
+      const d = r.total - Number(r.i.qty), u = r.i.unit || "";
+      if(d > BIG_DIFF){
+        r.inQty = confirm(`📦 ${r.i.name}\n앱 · app ${fmt(r.i.qty)} → 센 숫자 · counted ${fmt(r.total)} (+${fmt(d)} ${u})\n\n물건이 들어왔나요? 입고로 넣으세요.\nDid new stock arrive? Record it as Stock IN.\n\n확인 · OK = +${fmt(d)} 입고 · Stock IN\n취소 · Cancel = 그냥 숫자만 맞추기 · just fix count`) ? d : 0;
+      } else if(d < -BIG_DIFF){
+        if(!confirm(`⚠️ ${r.i.name}\n앱 · app ${fmt(r.i.qty)} → 센 숫자 · counted ${fmt(r.total)} (${fmt(d)} ${u})\n\n많이 모자라요. 다시 세어 봤나요?\nBig shortage. Did you count again?\n\n확인 · OK = 저장 · save   취소 · Cancel = 다시 세기 · recount`)){
+          const el = document.querySelector(`[data-c="${r.i.id}"],[data-cbu="${r.i.id}"]`); if(el) el.focus();
+          return toast(`${r.i.name}: 다시 세어 주세요 · please recount`, 4000);
+        }
+      }
+    }
+    /* 판매(자동 차감) 후 앱 숫자와 다르면 이유 필수 (12/3 사장님 요청) → inv_moves.note 에 저장 */
+    for(const r of rows.filter(r => r.total != null && !r.inQty)){
+      const d = r.total - Number(r.i.qty);
+      if(Math.abs(d) < reasonMin(r.i)) continue;
+      let why = "";
+      while(!why){
+        const a = prompt(`✍️ ${r.i.name}\n앱 · app ${fmt(r.i.qty)} → 센 숫자 · counted ${fmt(r.total)} (${d > 0 ? "+" : ""}${fmt(d)} ${r.i.unit || ""})\n\n왜 차이가 나나요? 꼭 적어주세요.\nWhy is it different? Required.\n(예: 입고 안 넣음 / 폐기 안 넣음 / 직원 식사 / 서비스 / 잘못 셈 / 모름\n e.g. stock in not entered / waste not entered / staff meal / free item / miscount / don't know)`, "");
+        if(a == null) return toast(`${r.i.name}: 이유를 적어야 저장돼요 · reason needed to save`, 4000);
+        why = a.trim();
+      }
+      r.why = why;
+    }
+    $("cSave").disabled = true; const diffs = [], ins = [];
     for(const r of rows.filter(r => r.setBox)){ try{ un(await sb.from("inv_items").update({ box_size:r.setBox, updated_at:new Date().toISOString() }).eq("id", r.i.id)); }catch(e){ toast("실패 · " + (e.message || e), 4000); } }
     const counts = rows.filter(r => r.total != null);
-    for(const r of counts){ try{ const d = un(await sb.rpc("inv_count", { p_item:r.i.id, p_counted:r.total, p_by:n })); if(Math.abs(d) > 1e-6) diffs.push([r.i.id, d]); }catch(e){ toast("실패 · " + (e.message || e), 4000); } }
+    for(const r of counts){ try{ if(r.inQty){ un(await sb.rpc("inv_move", { p_item:r.i.id, p_delta:r.inQty, p_kind:"in", p_by:n, p_note:"재고 세기 중 입고 · stock in at count" })); ins.push([r.i.id, r.inQty]); }
+      const d = un(await sb.rpc("inv_count", { p_item:r.i.id, p_counted:r.total, p_by:n, p_note:r.why ? "차이 이유 · reason: " + r.why : null })); if(Math.abs(d) > 1e-6) diffs.push([r.i.id, d]); }catch(e){ toast("실패 · " + (e.message || e), 4000); } }
     await load(); $("cSave").disabled = false;
-    $("cRes").innerHTML = `<div class="alert" style="background:var(--surface)"><b>✅ ${counts.length}개 저장 · saved</b>${diffs.length ? "<br>앱과 차이 · Difference vs app:<br>" + diffs.map(([id, d]) => `${esc((items.find(i => i.id === id) || {}).name || id)}: <span class="${d > 0 ? "pos" : "neg"}">${d > 0 ? "+" : ""}${fmt(d)}</span>`).join("<br>") : "<br>앱 숫자와 같음 · matches the app"}</div>`;
+    $("cRes").innerHTML = `<div class="alert" style="background:var(--surface)"><b>✅ ${counts.length}개 저장 · saved</b>${ins.length ? "<br>📦 입고 · Stock IN: " + ins.map(([id, q]) => `${esc((items.find(i => i.id === id) || {}).name || id)} +${fmt(q)}`).join(", ") : ""}${diffs.length ? "<br>앱과 차이 · Difference vs app:<br>" + diffs.map(([id, d]) => `${esc((items.find(i => i.id === id) || {}).name || id)}: <span class="${d > 0 ? "pos" : "neg"}">${d > 0 ? "+" : ""}${fmt(d)}</span>`).join("<br>") : "<br>앱 숫자와 같음 · matches the app"}</div>`;
     document.querySelectorAll("[data-c],[data-cb],[data-cbu],[data-cpc]").forEach(x => x.value = "");
   };
 }
