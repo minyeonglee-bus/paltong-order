@@ -175,7 +175,7 @@ function unmetRequirement(){
 }
 function renderMenu(){
   tabsEl.innerHTML = ""; rootEl.innerHTML = "";
-  const closed = isClosed(); paintClosed(closed);
+  const closed = isClosed(); paintClosed(closed); paintBeer11();
   /* 품절 메뉴는 원래 카테고리에서 빼서 맨 아래 '품절' 카테고리에 모음 · 메뉴가 전부 품절인 카테고리는 탭까지 숨김 */
   let vi = 0;
   const outItems = MENU.flatMap(c => c.items.filter(it => soldOut[it.id]));
@@ -200,10 +200,10 @@ function renderMenu(){
     items.forEach(item => {
       const out = !!soldOut[item.id] || closed;
       const row = document.createElement("div");
-      row.className = "item" + (soldOut[item.id] ? " sold-out" : "") + (closed ? " store-closed" : "");
+      row.className = "item" + (soldOut[item.id] ? " sold-out" : "") + (closed ? " store-closed" : ""); row.dataset.item = item.id;
       row.innerHTML = `
         <div class="item-main">
-          <div class="item-name">${item.isLimited ? `<span class="tag tag-limited">${esc(T("한정","LIMITED"))}</span>` : ''}${item.isNew ? '<span class="tag tag-new">NEW</span>' : ''}${item.isHot ? `<span class="tag tag-hot">🔥 ${esc(T("인기","BEST"))}</span>` : ''}${soldOut[item.id] ? `<span class="tag tag-out">${esc(T("품절","SOLD OUT"))}</span>` : ''}<span>${L(item.name, item.en)}</span></div>
+          <div class="item-name">${item.isLimited ? `<span class="tag tag-limited">${esc(T("한정","LIMITED"))}</span>` : ''}${item.isNew ? '<span class="tag tag-new">NEW</span>' : ''}${item.isHot ? `<span class="tag tag-hot">🔥 ${esc(T("인기","BEST"))}</span>` : ''}${item.id === "draftbeer" && beer11On() ? '<span class="tag tag-hot" style="background:#d62828">1+1</span>' : ''}${soldOut[item.id] ? `<span class="tag tag-out">${esc(T("품절","SOLD OUT"))}</span>` : ''}<span>${L(item.name, item.en)}</span></div>
           ${item.options && !out ? `<div class="item-note">${L("옵션 선택","Options available")}</div>` : ''}
           ${item.requires ? `<div class="item-note req-note">⚠ ${requireShort(item)}</div>` : ''}
           <div class="item-price">${item.onSale ? `<s class="was">${peso(item.listPrice)}</s> ` : ''}${peso(item.price)}${hasRange(item) ? ' ~' : ''}${item.onSale ? ` <span class="tag tag-sale">-${Math.round((1 - item.price / item.listPrice) * 100)}%</span>` : ''}</div>
@@ -222,6 +222,25 @@ function renderMenu(){
   rootEl.querySelectorAll("section").forEach(s => io.observe(s));
 }
 
+/* 🍺 생맥 1+1 이벤트 (사장님 12/4): 12/4(금) 00:00 ~ 12/6(일) 23:59 마닐라, 배달K(DK) 제외.
+   무료 잔은 DB 트리거 orders_promo_beer11 이 주문 들어갈 때 자동으로 붙임 (sql/promo_beer11.sql). 여기는 안내만. */
+const BEER11 = { start: Date.parse("2026-12-04T00:00:00+08:00"), end: Date.parse("2026-12-07T00:00:00+08:00") };
+const beer11On = () => { const t = Date.now(); return t >= BEER11.start && t < BEER11.end; };
+const beer11Qty = () => cart.reduce((n, l) => n + (l.id === "draftbeer" ? (+l.qty || 0) : 0), 0);
+function beer11Note(){
+  if(!beer11On()) return "";
+  const n = beer11Qty();
+  return n ? `<div class="sum-row" style="color:var(--red-deep);font-weight:700"><span>🍺 ${L(`생맥 1+1 · 무료 ${n}잔 자동 추가`, `Draft beer 1+1 · ${n} free added`)}</span><span>${L("무료","FREE")}</span></div>`
+    : `<p class="hint" style="color:var(--red-deep);margin:6px 0">🍺 ${L("이번 주말 생맥 1+1! 생맥주를 담으면 같은 수량을 무료로 드려요","Draft beer 1+1 this weekend! Add draft beer and get the same number free")}</p>`;
+}
+function paintBeer11(){
+  let b = document.getElementById("beer11Banner");
+  if(!b){ b = document.createElement("div"); b.id = "beer11Banner"; b.className = "closed-banner"; b.style.cssText = "background:#14296B;cursor:pointer"; tabsEl.parentNode.insertBefore(b, tabsEl);
+    b.onclick = () => { const el = document.querySelector('.item[data-item="draftbeer"]'); if(el) el.scrollIntoView({ behavior:"smooth", block:"center" }); }; }
+  b.hidden = !beer11On();
+  if(b.hidden) return;
+  b.innerHTML = `<b>🍺 ${L("생맥 1+1 · 이번 주말만!", "Draft beer 1+1 · This weekend only!")}</b><small>${L("생맥주 한 잔 시키면 한 잔 더 · 일요일 밤 11:59까지<br>메뉴에서 생맥주를 담으면 같은 수량이 무료로 자동 추가돼요 (배달K 주문 제외)", "Buy one draft beer, get one free · until Sunday 11:59 PM<br>Add draft beer from the menu and the same number is added free (not for DeliveryK orders)")}</small>`;
+}
 function paintClosed(closed){
   let b = document.getElementById("closedBanner");
   if(!b){ b = document.createElement("div"); b.id = "closedBanner"; b.className = "closed-banner"; tabsEl.parentNode.insertBefore(b, tabsEl); }
@@ -387,6 +406,7 @@ function openCart(){
             </div>
             <div class="cart-line-qty"><button data-dec="${i}">−</button><span>${l.qty}</span><button data-inc="${i}">+</button></div>
           </div>`).join('')}
+        ${beer11Note()}
         <div class="sum-row total"><span>${L("메뉴 합계","Subtotal")}</span><b>${peso(cartTotal())}</b></div>
         ${addMode ? `<p class="hint">${L(`진행 중인 주문에 추가되고, 최종 금액이 자동으로 바뀌어요. 배달비는 그대로예요.`, `These items are added to your current order and the total updates automatically. Same delivery fee.`)}</p>
           <button class="primary-btn" id="goAdd">${L("추가 결제하기","Pay for added items")}</button>
@@ -506,6 +526,7 @@ function openCheckout(){
         <p class="hint" id="schedHint" style="margin:6px 0 0" ${cust.sched ? "" : "hidden"}>${isPickup() ? L("찾으러 오실 시간을 골라주세요 (지금부터 15분 뒤 ~ 7일 안).","Choose when you'll pick it up (15 min to 7 days from now).") : L("받고 싶은 시간을 골라주세요 (지금부터 15분 뒤 ~ 7일 안). 가게에서 시간에 맞춰 준비해요.","Choose when you want it delivered (15 min to 7 days from now).")}</p></div>
       <div class="card">
         ${cart.map(l => `<div class="sum-row"><span>${PT.lineName(l,"html")}${l.opts && l.opts.length ? ` <span class="en">(${esc(PT.lineOpt(l))})</span>` : ''} ×${l.qty}</span><span>${peso(l.unitPrice*l.qty)}</span></div>`).join('')}
+        ${beer11Note()}
         <div id="sumBox"></div>
       </div>
       <button class="primary-btn" id="placeBtn">${L("주문 요청하기","Place order")}</button>
