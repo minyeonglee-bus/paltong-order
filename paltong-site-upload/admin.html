@@ -4474,9 +4474,23 @@ async function toggleStore(){
   }
   b.disabled = false;
 }
+/* 📣 사장님 알림창: 화면 전체에 크게, 누를 때까지 남음 + 소리·음성 (CCTV로 보이게) */
+function showOwnerNotice(p){
+  const old = document.getElementById("ownerNotice"); if(old) old.remove();
+  const box = document.createElement("div"); box.id = "ownerNotice";
+  box.style.cssText = "position:fixed;inset:0;z-index:99999;background:rgba(200,0,0,.92);color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px;font-family:inherit";
+  const t = document.createElement("div"); t.textContent = p.title || "📣 사장님 알림"; t.style.cssText = "font-size:44px;font-weight:800;margin-bottom:18px";
+  const b = document.createElement("div"); b.textContent = p.body || ""; b.style.cssText = "font-size:30px;line-height:1.4;white-space:pre-wrap;max-width:900px";
+  const ok = document.createElement("button"); ok.textContent = "확인 · OK"; ok.style.cssText = "margin-top:32px;font-size:28px;padding:14px 48px;border:0;border-radius:14px;background:#fff;color:#c00;font-weight:800";
+  ok.onclick = () => box.remove();
+  box.append(t, b, ok); document.body.appendChild(box);
+  try{ playSound("msg"); }catch(e){}
+  try{ if("speechSynthesis" in window){ const u = new SpeechSynthesisUtterance(p.say || p.body || p.title || ""); u.lang = /[\u3131-\uD79D]/.test(u.text) ? "ko-KR" : "en-US"; speechSynthesis.speak(u); } }catch(e){}
+}
 function startApp(){
   if(RIDERS_WIN) return startRidersWindow();
   if(DINING_WIN) return startDiningWindow();
+  try{ api.onOwnerNotice && api.onOwnerNotice(showOwnerNotice); }catch(e){}
   $("storeBtn").onclick = toggleStore; loadStoreStatus();
   loadStaff().then(() => { renderOrders(); renderDining(); }).catch(() => {});   // 🙋 받은 직원 표시용
   try{ api.onSettings && api.onSettings(loadStoreStatus); }catch(e){}

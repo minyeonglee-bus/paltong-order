@@ -927,6 +927,8 @@ function makeSupabaseApi(){
     async pushTest(){ return unwrap(await sb.rpc("admin_push_test")); },
     async adminChatRead(tid){ unwrap(await sb.rpc("admin_chat_read", { p_thread: tid })); },
     async closeThread(tid){ unwrap(await sb.from("chat_threads").update({ status: "closed" }).eq("id", tid)); },
+    /* 📣 사장님 → 매장 화면 알림창 (realtime broadcast "owner_notice", 12/4) */
+    onOwnerNotice(cb){ sb.channel("owner_notice").on("broadcast", { event:"notice" }, m => cb(m.payload || {})).subscribe(); },
     onChatChange(cb){
       sb.channel("chat_admin").on("postgres_changes", { event:"*", schema:"public", table:"chat_messages" }, () => cb())
         .on("postgres_changes", { event:"*", schema:"public", table:"chat_threads" }, () => cb()).subscribe();
@@ -1426,6 +1428,7 @@ function makeDemoApi(){
     async adminChatRead(tid){ const t = TH(); const th = t.find(x => x.id === tid); if(th && th.admin_unread){ th.admin_unread = 0; setTH(t); } },
     async closeThread(tid){ const t = TH(); const th = t.find(x => x.id === tid); if(th){ th.status = "closed"; setTH(t); } },
     onChatChange(cb){ listeners.chat.push(cb); },
+    onOwnerNotice(){},
     async translateMsg(id){ const m = MS(); const x = m.find(y => y.id === id); if(!x) return null; x.body_en = "[EN] " + x.body; setMS(m); return x.body_en; },
     async translateOrder(id){ const o = mut(id, o => { o.memo_en = o.memo ? "[EN] " + o.memo : null; }); return o.memo_en; },
     async translateText(t){ return /[\u3131-\uD79D]/.test(t) ? "[EN] " + t : t; },
