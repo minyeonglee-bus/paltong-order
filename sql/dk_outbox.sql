@@ -73,21 +73,23 @@ end $$;
 -- 확장 프로그램이 보낼 것 가져가기 (2분 안에 다시 안 가져가게 잠금, 20번 실패하면 포기)
 create or replace function public.dk_outbox_take(p_key text) returns jsonb
 language plpgsql security definer set search_path = public as $$
-declare v_key text;
+declare v_key text; v_res jsonb;
 begin
   select key into v_key from public.dk_inbox_cfg where id = 1;
   if v_key is null or p_key is distinct from v_key then raise exception 'bad_key'; end if;
   update public.dk_inbox_cfg set last_bot_at = now() where id = 1;   -- 🔌 연결 확인 (dk_chat_watch.sql)
-  return (
-    with t as (
-      select id from public.dk_outbox
-       where sent_at is null and tries < 20 and created_at > now() - interval '6 hours'
-         and (taken_at is null or taken_at < now() - interval '2 minutes')
-       order by created_at limit 3 for update skip locked),
-    u as (
-      update public.dk_outbox d set taken_at = now(), tries = d.tries + 1 from t where d.id = t.id
-      returning d.id, d.dk_ref, d.body, d.created_at)
-    select coalesce(jsonb_agg(jsonb_build_object('id', id, 'ref', dk_ref, 'body', body) order by created_at), '[]'::jsonb) from u);
+  -- 12/4 수정: UPDATE 들어간 WITH 는 return ( ... ) 안에 못 씀 (400 "must be at the top level") → select ... into
+  with t as (
+    select id from public.dk_outbox
+     where sent_at is null and tries < 20 and created_at > now() - interval '6 hours'
+       and (taken_at is null or taken_at < now() - interval '2 minutes')
+     order by created_at limit 3 for update skip locked),
+  u as (
+    update public.dk_outbox d set taken_at = now(), tries = d.tries + 1 from t where d.id = t.id
+    returning d.id, d.dk_ref, d.body, d.created_at)
+  select coalesce(jsonb_agg(jsonb_build_object('id', id, 'ref', dk_ref, 'body', body) order by created_at), '[]'::jsonb)
+    into v_res from u;
+  return v_res;
 end $$;
 
 create or replace function public.dk_outbox_done(p_key text, p_id bigint, p_ok boolean, p_error text default null) returns void
