@@ -388,16 +388,11 @@ function alertNew(list, prev){
     kinds.push("order"); alarm("order", o.status === "new" ? L(`#${o.order_no} — 새 주문을 확인하세요`, `#${o.order_no} — check the new order`) : L(`#${o.order_no} 영수증 도착 — 확인해주세요`, `#${o.order_no} receipt arrived — please check`), goOrders("action"));
   });
 }
-// 처리 안 된 주문이 있으면 20초마다 다시 울림 + 탭 제목 깜빡임
+// 처리 안 된 주문이 있으면 탭 제목 깜빡임 (소리는 처음 도착할 때 한 번만)
 setInterval(() => {
   const n = orders.filter(needsAction).length;
   document.title = n ? (document.title.startsWith("🔴") ? `(${n}) ${L("빨통 관리자", "PAL TONG Admin")}` : `🔴 (${n}) ${L("처리 필요", "Needs action")}`) : L("빨통 관리자 · Admin", "PAL TONG Admin");
 }, 1000);
-setInterval(() => {
-  if(orders.some(o => NEED_ACTION.includes(o.status))) playSound("order");
-  else if(orders.some(extraPending)) playSound("add");
-  else if(threads.some(t => t.admin_unread)) playSound("msg");
-}, 20000);
 
 /* 한글 요청사항 → 영어 (자동) — 메뉴 이름은 메뉴판 영어 이름 그대로 */
 async function trText(t){ const pre = PT.menuToEnglish(t); return PT.hasHangul(pre) ? await api.translateText(pre) : pre; }
