@@ -14,15 +14,22 @@ $$;
 
 create or replace function public.order_courier_post(p_order uuid) returns void
 language plpgsql security definer set search_path = public as $$
-declare o public.orders; n text; ne text;
+declare o public.orders; n text; ne text; u text;
 begin
   select * into o from public.orders where id = p_order;
   n := public.order_courier_name(o);
   if n is null then return; end if;
   ne := replace(replace(replace(n, '라라무브·그랩', 'Lalamove/Grab'), '라라무브', 'Lalamove'), '그랩', 'Grab');
-  perform public.chat_bot_post2(p_order,
-    '🚚 외부 배송업체(' || n || ')로 보내드렸어요! 바로 링크 공유해 드릴게요 🙏',
-    '🚚 We sent your order with a delivery partner (' || ne || ')! We''ll share the tracking link right away 🙏');
+  u := nullif(trim(o.tracking_url), '');
+  if u is not null and u !~* 'paltong-order' then   -- 🔗 링크 있으면 바로 같이 보냄 (사장님 12/13)
+    perform public.chat_bot_post2(p_order,
+      '🚚 외부 배송업체(' || n || ')로 보내드렸어요! 아래 링크에서 배달 위치를 볼 수 있어요 👇' || E'\n' || u,
+      '🚚 We sent your order with a delivery partner (' || ne || ')! Track your delivery here 👇' || E'\n' || u);
+  else
+    perform public.chat_bot_post2(p_order,
+      '🚚 외부 배송업체(' || n || ')로 보내드렸어요! 바로 링크 공유해 드릴게요 🙏',
+      '🚚 We sent your order with a delivery partner (' || ne || ')! We''ll share the tracking link right away 🙏');
+  end if;
 end $$;
 
 create or replace function public.orders_status_notify() returns trigger
