@@ -1575,15 +1575,16 @@ function addItemModal(o, svc, editIdx, kitchen){
   const priceOf = it => dineMode ? dinePrice(it) : editList && it.listPrice ? it.listPrice : it.price;
   const ov = modal(edit ? `🔄 ${L(`${code} 메뉴 수정`, `${code} edit item`)}${kitchen ? ` · 👨‍🍳 ${esc(kitchen)}` : ""}` : o.pickOnly ? `🍽 ${L("메뉴 넣기", "Add a menu item")}` : o.dineNew ? `🍽 ${L("새 다이닝 주문 — 첫 메뉴", "New dine-in order — first item")}` : svc ? `🎁 ${L(`${code} 서비스 추가`, `${code} add a free item`)}` : `➕ ${L(`${code} 메뉴 추가`, `${code} add items`)}`, `
     ${dineMode ? `<style>
-      .mgrid-cats{display:flex;gap:6px;overflow-x:auto;padding:2px 0 8px;position:sticky;top:-1px;background:var(--card,#fff);z-index:2}
-      .mgrid-cats button{flex:none;border:1px solid #ddd;background:#fff;border-radius:999px;padding:7px 12px;font-size:14px;white-space:nowrap}
-      .mgrid-h{font-weight:800;font-size:15px;margin:10px 0 6px}
+      .mgrid-cats{display:flex;gap:6px;overflow-x:auto;padding:2px 0 8px;position:sticky;top:-1px;background:var(--surface);z-index:2}
+      .mgrid-cats button{flex:none;border:1px solid var(--line);background:var(--surface-2);color:var(--ink);font-weight:700;border-radius:999px;padding:7px 12px;font-size:14px;white-space:nowrap}
+      .mgrid-h{font-weight:800;font-size:15px;margin:10px 0 6px;color:var(--ink)}
       .mgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:8px}
-      .mgrid button{border:2px solid #e6e0d8;background:#fff;border-radius:12px;padding:10px 6px;min-height:78px;text-align:center;line-height:1.25;display:flex;flex-direction:column;justify-content:center;gap:3px;cursor:pointer}
-      .mgrid button b{font-size:15px;word-break:keep-all}
-      .mgrid button small{font-size:11px;color:#8a8079}
-      .mgrid button span{font-size:13px;font-weight:700;color:var(--red-deep,#c0392b)}
-      .mgrid button.on{border-color:var(--red-deep,#c0392b);background:#fff3ef;box-shadow:0 0 0 2px rgba(192,57,43,.15)}
+      .mgrid button{border:2px solid var(--line);background:var(--surface-2);color:var(--ink);border-radius:12px;padding:10px 6px;min-height:78px;text-align:center;line-height:1.25;display:flex;flex-direction:column;justify-content:center;gap:3px;cursor:pointer}
+      .mgrid button b{font-size:15px;word-break:keep-all;color:var(--ink)}
+      .mgrid button small{font-size:11px;color:var(--ink-soft)}
+      .mgrid button span{font-size:14px;font-weight:800;color:var(--red-deep)}
+      .mgrid button.on{border-color:var(--red);background:var(--red);box-shadow:0 0 0 2px rgba(211,61,42,.25)}
+      .mgrid button.on b,.mgrid button.on small,.mgrid button.on span{color:#fff}
       .mgrid button.so{opacity:.4}
     </style>
     <div id="mgWrap" style="margin:0 0 10px">
