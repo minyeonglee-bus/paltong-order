@@ -1577,12 +1577,13 @@ function addItemModal(o, svc, editIdx, kitchen){
     ${dineMode ? `<style>
       .mgrid-cats{display:flex;gap:6px;overflow-x:auto;padding:2px 0 8px;position:sticky;top:-1px;background:var(--surface);z-index:2}
       .mgrid-cats button{flex:none;border:1px solid var(--line);background:var(--surface-2);color:var(--ink);font-weight:700;border-radius:999px;padding:7px 12px;font-size:14px;white-space:nowrap}
-      .mgrid-h{font-weight:800;font-size:15px;margin:10px 0 6px;color:var(--ink)}
-      .mgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:8px}
-      .mgrid button{border:2px solid var(--line);background:var(--surface-2);color:var(--ink);border-radius:12px;padding:10px 6px;min-height:78px;text-align:center;line-height:1.25;display:flex;flex-direction:column;justify-content:center;gap:3px;cursor:pointer}
-      .mgrid button b{font-size:15px;word-break:keep-all;color:var(--ink)}
-      .mgrid button small{font-size:11px;color:var(--ink-soft)}
-      .mgrid button span{font-size:14px;font-weight:800;color:var(--red-deep)}
+      .mgrid-h{font-weight:800;font-size:15px;margin:10px 0 6px;color:var(--ink);scroll-margin-top:62px}
+      .mgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:8px;align-items:stretch}
+      .mgrid button{border:2px solid var(--line);background:var(--surface-2);color:var(--ink);border-radius:12px;padding:10px 8px;min-height:96px;min-width:0;text-align:center;line-height:1.25;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:4px;cursor:pointer;overflow:hidden}
+      .mgrid button > *{display:block;width:100%;min-width:0;max-width:100%;text-align:center;overflow-wrap:anywhere;word-break:keep-all}
+      .mgrid button b{font-size:14px;color:var(--ink)}
+      .mgrid button small{font-size:11px;color:var(--ink-soft);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+      .mgrid button span{margin-top:auto;padding-top:2px;font-size:14px;font-weight:800;color:var(--red-deep)}
       .mgrid button.on{border-color:var(--red);background:var(--red);box-shadow:0 0 0 2px rgba(211,61,42,.25)}
       .mgrid button.on b,.mgrid button.on small,.mgrid button.on span{color:#fff}
       .mgrid button.so{opacity:.4}
