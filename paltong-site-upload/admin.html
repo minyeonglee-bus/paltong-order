@@ -1574,7 +1574,24 @@ function addItemModal(o, svc, editIdx, kitchen){
     return o.source === "external"; })();
   const priceOf = it => dineMode ? dinePrice(it) : editList && it.listPrice ? it.listPrice : it.price;
   const ov = modal(edit ? `🔄 ${L(`${code} 메뉴 수정`, `${code} edit item`)}${kitchen ? ` · 👨‍🍳 ${esc(kitchen)}` : ""}` : o.pickOnly ? `🍽 ${L("메뉴 넣기", "Add a menu item")}` : o.dineNew ? `🍽 ${L("새 다이닝 주문 — 첫 메뉴", "New dine-in order — first item")}` : svc ? `🎁 ${L(`${code} 서비스 추가`, `${code} add a free item`)}` : `➕ ${L(`${code} 메뉴 추가`, `${code} add items`)}`, `
-    <div class="field"><label>${L("메뉴", "Item")}</label><select id="svMenu" class="note-in" style="margin:0">
+    ${dineMode ? `<style>
+      .mgrid-cats{display:flex;gap:6px;overflow-x:auto;padding:2px 0 8px;position:sticky;top:-1px;background:var(--card,#fff);z-index:2}
+      .mgrid-cats button{flex:none;border:1px solid #ddd;background:#fff;border-radius:999px;padding:7px 12px;font-size:14px;white-space:nowrap}
+      .mgrid-h{font-weight:800;font-size:15px;margin:10px 0 6px}
+      .mgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:8px}
+      .mgrid button{border:2px solid #e6e0d8;background:#fff;border-radius:12px;padding:10px 6px;min-height:78px;text-align:center;line-height:1.25;display:flex;flex-direction:column;justify-content:center;gap:3px;cursor:pointer}
+      .mgrid button b{font-size:15px;word-break:keep-all}
+      .mgrid button small{font-size:11px;color:#8a8079}
+      .mgrid button span{font-size:13px;font-weight:700;color:var(--red-deep,#c0392b)}
+      .mgrid button.on{border-color:var(--red-deep,#c0392b);background:#fff3ef;box-shadow:0 0 0 2px rgba(192,57,43,.15)}
+      .mgrid button.so{opacity:.4}
+    </style>
+    <div id="mgWrap" style="margin:0 0 10px">
+      <div class="mgrid-cats">${MENU.map((c, ci) => `<button type="button" data-mgcat="${ci}">${esc(c.cat)}</button>`).join("")}<button type="button" data-mgcat="x">✏️ ${L("직접 입력", "Custom")}</button></div>
+      ${MENU.map((c, ci) => `<div class="mgrid-h" id="mgc${ci}">${esc(c.cat)}</div><div class="mgrid">${c.items.map(it => `<button type="button" data-mg="${esc(it.id)}" class="${soldOut[it.id] ? "so" : ""}"><b>${esc(it.name)}</b>${it.en ? `<small>${esc(it.en)}</small>` : ""}<span>${soldOut[it.id] ? L("품절", "Sold out") : peso(priceOf(it))}</span></button>`).join("")}</div>`).join("")}
+      <div class="mgrid-h" id="mgcx">✏️ ${L("메뉴판에 없는 것", "Not on the menu")}</div><div class="mgrid"><button type="button" data-mg=""><b>✏️ ${L("직접 입력", "Type a name")}</b></button></div>
+    </div>` : ""}
+    <div class="field"${dineMode ? " hidden" : ""}><label>${L("메뉴", "Item")}</label><select id="svMenu" class="note-in" style="margin:0">
       <option value="">✏️ ${L("직접 입력 (메뉴판에 없는 것)", "Type a name (not on the menu)")}</option>
       ${MENU.map(c => `<optgroup label="${esc(c.cat)}">${c.items.map(it => `<option value="${esc(it.id)}">${esc(it.name)} · ${esc(it.en || "")} (${peso(priceOf(it))})${soldOut[it.id] ? " — " + L("품절", "sold out") : ""}</option>`).join("")}</optgroup>`).join("")}
     </select></div>
@@ -1634,7 +1651,7 @@ function addItemModal(o, svc, editIdx, kitchen){
   const sel = ov.querySelector("#svMenu"), cus = ov.querySelector("#svCustom"), box = ov.querySelector("#svOpts");
   const cur = () => sel.value ? all.find(x => x.id === sel.value) : null;
   function paintOpts(){
-    const it = cur(); cus.hidden = !!it;
+    const it = cur(), mgw = ov.querySelector("#mgWrap"); cus.hidden = !!it || (!!mgw && mgw.dataset.custom !== "1");
     const oo = c => dineMode && !edit && it && !!soldOut[optKey(it.id, c.label)];   // 🚫 다이닝: 품절 옵션 못 고름 (11/27)
     const OUT = ` — ${L("품절", "sold out")}`;
     box.innerHTML = it ? (it.options || []).map((g, gi) => `<div class="field" style="margin:0 0 8px" data-og="${gi}">
@@ -1670,6 +1687,8 @@ function addItemModal(o, svc, editIdx, kitchen){
       line = { id: it.id, name: it.name, en: it.en || it.name, opts, unitPrice: unit };
       if(dineMode && +it.dinePx > 0 && +it.dinePx !== it.price){ line.priceOrig = unit - +it.dinePx + it.price; line.priceByAdmin = true; line.dinePx = true; }   // 정가 대비 다이닝가 표시 · 메뉴판 가격 검사 통과
     } else {
+      const mgw = ov.querySelector("#mgWrap");
+      if(mgw && mgw.dataset.custom !== "1") return fail(L("메뉴를 골라주세요", "Pick a menu item"));
       const name = ov.querySelector("#svName").value.trim(), price = Math.round(+ov.querySelector("#svPrice").value || 0);
       if(!name) return fail(L("메뉴 이름을 넣어주세요", "Enter a name"));
       if(!svc && !(price > 0)) return fail(L("가격을 넣어주세요", "Enter a price"));
@@ -1685,12 +1704,24 @@ function addItemModal(o, svc, editIdx, kitchen){
     return { line, qty };
   }
   sel.onchange = paintOpts;
+  // 🍽 다이닝: 바둑판 메뉴 — 누르면 선택, 옵션·수량은 아래에서 (사장님 12/13)
+  const mg = ov.querySelector("#mgWrap");
+  if(mg){
+    const mark = () => mg.querySelectorAll("[data-mg]").forEach(b => b.classList.toggle("on", b.dataset.mg === sel.value && (sel.value !== "" || mg.dataset.custom === "1")));
+    mg.querySelectorAll("[data-mg]").forEach(b => b.onclick = () => {
+      sel.value = b.dataset.mg; mg.dataset.custom = b.dataset.mg ? "" : "1"; mark(); paintOpts();
+      const go = ov.querySelector(b.dataset.mg ? "#svOpts" : "#svCustom"); setTimeout(() => (go && !go.hidden && go.innerHTML.trim() ? go : ov.querySelector("#svQty")).scrollIntoView({ behavior: "smooth", block: "center" }), 30);
+    });
+    mg.querySelectorAll("[data-mgcat]").forEach(b => b.onclick = () => { const h = ov.querySelector("#mgc" + b.dataset.mgcat); if(h) h.scrollIntoView({ behavior: "smooth", block: "start" }); });
+    mark();
+  }
   ["#svQty", "#svOpt", "#svName", "#svPrice"].forEach(q => ov.querySelector(q).oninput = () => build(false));
   if(edit){   // 지금 내용으로 채우기
     const q = x => ov.querySelector(x), it0 = all.find(x => x.id === el0.id);
     q("#svQty").value = el0.qty; q("#svOpt").value = lineReq(el0);
     if(it0) sel.value = it0.id;
     else { q("#svName").value = el0.name || ""; q("#svEn").value = el0.en || ""; q("#svPrice").value = el0.unitPrice; }
+    if(mg){ mg.dataset.custom = it0 ? "" : "1"; mg.querySelectorAll("[data-mg]").forEach(b => b.classList.toggle("on", b.dataset.mg === sel.value)); }
     paintOpts();
     if(it0) (el0.opts || []).filter(x => x.g != null && x.c != null).forEach(x => {
       const gEl = box.querySelector(`[data-og="${x.g}"]`); if(!gEl) return;
@@ -1786,9 +1817,13 @@ async function act(o, a, btn){
   if(a === "riderforce") return riderForce(o);
   if(["deliver", "done"].includes(a) && o.rider_id && o.order_type !== "pickup"){ toast(PT.errMsg("rider_app_only"), 4000); return; }
   if(a === "deliver" && (o.order_type === "pickup" || o.rider_id)){ await run({ status: "delivering" }, L(`#${o.order_no} 배달 출발`, `#${o.order_no} out for delivery`)); return; }
-  if(a === "deliver"){   // 🚚 우리 기사 없음 = 라라무브·외부 배송: 버튼 한 번으로 출발 처리 (사장님 12/2 — 링크·기사 정보는 선택)
-    if(!confirm(L(`${PT.orderCode(o)} 외부 배송(라라무브 등)으로 출발 처리할까요?`, `Mark ${PT.orderCode(o)} as out with external delivery (Lalamove etc.)?`))) return;
-    await run({ status: "delivering" }, L(`${PT.orderCode(o)} 외부 배송 출발`, `${PT.orderCode(o)} out (external delivery)`)); return;
+  if(a === "deliver"){   // 🚚 우리 기사 없음 = 라라무브·그랩 외부 배송: 공유 링크 필수 → 손님 채팅에 링크와 함께 바로 안내 (사장님 12/13)
+    const v = prompt(L(`${PT.orderCode(o)} 🚚 외부 배송 — 라라무브·그랩 공유 링크를 붙여넣으세요 (필수)\n넣으면 손님 채팅에 "외부 배송업체로 보내드렸어요" 안내와 링크가 바로 보내집니다.`, `${PT.orderCode(o)} 🚚 External delivery — paste the Lalamove/Grab share link (required)\nThe customer gets it in chat right away.`), o.tracking_url && !isOurTrack(o) ? o.tracking_url : "");
+    if(v === null) return;
+    const url = v.trim();
+    if(!url){ toast(L("🚚 라라무브·그랩 공유 링크를 꼭 넣어주세요! (우리 기사면 먼저 기사 배정)", "🚚 Paste the Lalamove/Grab share link (our rider? assign the rider first)"), 5000); return; }
+    if(!/^https?:\/\//i.test(url)){ toast("https:// 로 시작하는 링크를 붙여넣어 주세요", 3500); return; }
+    await run({ status: "delivering", tracking_url: url }, L(`${PT.orderCode(o)} 외부 배송 출발 · 손님에게 링크 전송`, `${PT.orderCode(o)} out (external) · link sent`)); return;
   }
   if(a === "sharelink"){ shareTrack(o); return; }
   if(a === "tracklink"){
