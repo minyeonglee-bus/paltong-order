@@ -1088,7 +1088,24 @@ function addItemModal(o, svc){
   const code = o.dineNew ? "T" : o.pickOnly ? "" : PT.orderCode(o), dineMode = !o.pickOnly && (!!o.dineNew || PT.isDine(o));
   const priceOf = it => dineMode ? dinePrice(it) : it.price;
   const ov = modal(o.pickOnly ? `🍽 ${L("메뉴 넣기", "Add a menu item")}` : o.dineNew ? `🍽 ${L("새 다이닝 주문 — 첫 메뉴", "New dine-in order — first item")}` : svc ? `🎁 ${L(`${code} 서비스 추가`, `${code} add a free item`)}` : `➕ ${L(`${code} 메뉴 추가`, `${code} add items`)}`, `
-    <div class="field"><label>${L("메뉴", "Item")}</label><select id="svMenu" class="note-in" style="margin:0">
+    ${dineMode ? `<style>
+      .mgrid-cats{display:flex;gap:6px;overflow-x:auto;padding:2px 0 8px;position:sticky;top:-1px;background:var(--card,#fff);z-index:2}
+      .mgrid-cats button{flex:none;border:1px solid #ddd;background:#fff;border-radius:999px;padding:7px 12px;font-size:14px;white-space:nowrap}
+      .mgrid-h{font-weight:800;font-size:15px;margin:10px 0 6px}
+      .mgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:8px}
+      .mgrid button{border:2px solid #e6e0d8;background:#fff;border-radius:12px;padding:10px 6px;min-height:78px;text-align:center;line-height:1.25;display:flex;flex-direction:column;justify-content:center;gap:3px;cursor:pointer}
+      .mgrid button b{font-size:15px;word-break:keep-all}
+      .mgrid button small{font-size:11px;color:#8a8079}
+      .mgrid button span{font-size:13px;font-weight:700;color:var(--red-deep,#c0392b)}
+      .mgrid button.on{border-color:var(--red-deep,#c0392b);background:#fff3ef;box-shadow:0 0 0 2px rgba(192,57,43,.15)}
+      .mgrid button.so{opacity:.4}
+    </style>
+    <div id="mgWrap" style="margin:0 0 10px">
+      <div class="mgrid-cats">${MENU.map((c, ci) => `<button type="button" data-mgcat="${ci}">${esc(c.cat)}</button>`).join("")}<button type="button" data-mgcat="x">✏️ ${L("직접 입력", "Custom")}</button></div>
+      ${MENU.map((c, ci) => `<div class="mgrid-h" id="mgc${ci}">${esc(c.cat)}</div><div class="mgrid">${c.items.map(it => `<button type="button" data-mg="${esc(it.id)}" class="${soldOut[it.id] ? "so" : ""}"><b>${esc(it.name)}</b>${it.en ? `<small>${esc(it.en)}</small>` : ""}<span>${soldOut[it.id] ? L("품절", "Sold out") : peso(priceOf(it))}</span></button>`).join("")}</div>`).join("")}
+      <div class="mgrid-h" id="mgcx">✏️ ${L("메뉴판에 없는 것", "Not on the menu")}</div><div class="mgrid"><button type="button" data-mg=""><b>✏️ ${L("직접 입력", "Type a name")}</b></button></div>
+    </div>` : ""}
+    <div class="field"${dineMode ? " hidden" : ""}><label>${L("메뉴", "Item")}</label><select id="svMenu" class="note-in" style="margin:0">
       <option value="">✏️ ${L("직접 입력 (메뉴판에 없는 것)", "Type a name (not on the menu)")}</option>
       ${MENU.map(c => `<optgroup label="${esc(c.cat)}">${c.items.map(it => `<option value="${esc(it.id)}">${esc(it.name)} · ${esc(it.en || "")} (${peso(priceOf(it))})${soldOut[it.id] ? " — " + L("품절", "sold out") : ""}</option>`).join("")}</optgroup>`).join("")}
     </select></div>
@@ -1128,7 +1145,7 @@ function addItemModal(o, svc){
   const sel = ov.querySelector("#svMenu"), cus = ov.querySelector("#svCustom"), box = ov.querySelector("#svOpts");
   const cur = () => sel.value ? all.find(x => x.id === sel.value) : null;
   function paintOpts(){
-    const it = cur(); cus.hidden = !!it;
+    const it = cur(), mgw = ov.querySelector("#mgWrap"); cus.hidden = !!it || (!!mgw && mgw.dataset.custom !== "1");
     box.innerHTML = it ? (it.options || []).map((g, gi) => `<div class="field" style="margin:0 0 8px" data-og="${gi}">
       <label>${esc(g.title)} <span class="en">${esc(g.titleEn || "")}</span> ${isReq(g) ? `<b style="color:var(--red-deep)">${L("필수", "required")}</b>` : `<span class="hint">${L("선택", "optional")}${isMulti(g) ? ` · ${L("최대", "max")} ${g.max}` : ""}</span>`}</label>
       ${isCount(g) ? g.choices.map((c, ci) => `<div class="fee-row" style="margin:0 0 4px;gap:8px"><span style="flex:1">${esc(c.label)} ${c.delta ? `+${peso(c.delta)}` : ""}</span><input type="number" min="0" max="${c.maxQty || 1}" value="0" data-cnt="${ci}" style="width:70px"></div>`).join("")
@@ -1159,6 +1176,8 @@ function addItemModal(o, svc){
       if(note) opts.push({ ko: note, en: note, note: true });
       line = { id: it.id, name: it.name, en: it.en || it.name, opts, unitPrice: unit };
     } else {
+      const mgw = ov.querySelector("#mgWrap");
+      if(mgw && mgw.dataset.custom !== "1") return fail(L("메뉴를 골라주세요", "Pick a menu item"));
       const name = ov.querySelector("#svName").value.trim(), price = Math.round(+ov.querySelector("#svPrice").value || 0);
       if(!name) return fail(L("메뉴 이름을 넣어주세요", "Enter a name"));
       if(!svc && !(price > 0)) return fail(L("가격을 넣어주세요", "Enter a price"));
@@ -1170,6 +1189,17 @@ function addItemModal(o, svc){
     return { line, qty };
   }
   sel.onchange = paintOpts;
+  // 🍽 다이닝: 바둑판 메뉴 — 누르면 선택, 옵션·수량은 아래에서 (사장님 12/13)
+  const mg = ov.querySelector("#mgWrap");
+  if(mg){
+    const mark = () => mg.querySelectorAll("[data-mg]").forEach(b => b.classList.toggle("on", b.dataset.mg === sel.value && (sel.value !== "" || mg.dataset.custom === "1")));
+    mg.querySelectorAll("[data-mg]").forEach(b => b.onclick = () => {
+      sel.value = b.dataset.mg; mg.dataset.custom = b.dataset.mg ? "" : "1"; mark(); paintOpts();
+      const go = ov.querySelector(b.dataset.mg ? "#svOpts" : "#svCustom"); setTimeout(() => (go && !go.hidden && go.innerHTML.trim() ? go : ov.querySelector("#svQty")).scrollIntoView({ behavior: "smooth", block: "center" }), 30);
+    });
+    mg.querySelectorAll("[data-mgcat]").forEach(b => b.onclick = () => { const h = ov.querySelector("#mgc" + b.dataset.mgcat); if(h) h.scrollIntoView({ behavior: "smooth", block: "start" }); });
+    mark();
+  }
   ["#svQty", "#svOpt", "#svName", "#svPrice"].forEach(q => ov.querySelector(q).oninput = () => build(false));
   paintOpts();
 }
