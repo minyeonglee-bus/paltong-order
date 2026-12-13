@@ -5,6 +5,7 @@
 // - 가게 정보(영업·배달비·FAQ·메뉴·품절)와 손님 주문 상태만 근거로 답함
 // - 🛵 12/3: "얼마나 걸려요?" → 배송 중이면 기사앱 GPS로 도착 예상, 기사 신호 없으면 직원에게 넘김 (eta.ts)
 // - 🤫 12/13: 손님이 "네"·"감사합니다"처럼 대답만 하면 답장 안 함 · 이미 보낸 안내(출발·도착 등)는 다시 말하지 않음
+// - 💱 12/13: "한화·한국돈·원화·계좌이체" 들어가면 AI 없이 바로 FAQ의 GLN 안내 (계좌이체 불가 + 방법) — 채팅방당 한 번
 // 필요: Edge Function secret ANTHROPIC_API_KEY (선택: ANTHROPIC_CHAT_MODEL)
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { riderEta, enforceEta, ETA_RULE } from "./eta.ts";
@@ -139,6 +140,12 @@ function isAck(t: string) {
   const x = String(t || "").replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu, " ").replace(/[ㅎㅋㅠㅜ^~.!,\s]+$/u, "").replace(/^[\s.!~]+/, "").trim();
   return x === "" ? /\p{Extended_Pictographic}/u.test(t) : ACK.test(x);
 }
+// 💱 한국돈 결제 문의 → FAQ의 GLN 안내 그대로 (사장님 12/13). 문구는 관리자 ⚙ FAQ "한화(원화)" 항목을 씀
+const KRW_Q = /한화|한국\s*돈|원화|계좌\s*이체|krw|korean\s*won/i;
+function krwFaq(st: any) {
+  const f = (st?.chat_faq || []).find((x: any) => /한화|원화/.test(String(x.q || "")) || /GLN/.test(String(x.a || "")));
+  return f ? { ko: String(f.a || "").trim(), en: String(f.a_en || f.a || "").trim() } : null;
+}
 async function sha(t: string) {
   const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(t));
   return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("").slice(0, 32);
@@ -181,6 +188,19 @@ async function handleDk(req: Request, dk: any) {
     if (!dk.test) await sb.from("ai_dk_state").upsert({ ref, last_sig: sig, replied_at: null, paused_until: state?.paused_until ?? null, updated_at: new Date().toISOString() });
     await log({ dk_ref: ref, action: "skipped", reason: "ack" });
     return json({ reply: null, skip: "ack" });
+  }
+
+  // 💱 한국돈·계좌이체 문의 → GLN 안내 바로 (이 방에서 안 보냈으면) + 직원이 QR 보내게 알림
+  const krw = KRW_Q.test(`${last.text} ${last.tr}`) ? krwFaq(st) : null;
+  if (krw && !msgs.some((m: any) => m.side === "store" && /GLN/.test(m.text))) {
+    const isKo = HANGUL.test(last.text);
+    const reply = (isKo ? krw.ko : krw.en) + (isKo ? "\n\n가게 결제 QR은 직원이 바로 보내드릴게요 🙏" : "\n\nA staff member will send our payment QR right away 🙏");
+    if (!dk.test) {
+      await sb.from("ai_dk_state").upsert({ ref, last_sig: sig, replied_at: new Date().toISOString(), paused_until: state?.paused_until ?? null, updated_at: new Date().toISOString() });
+      try { await sb.rpc("push_send", { p_title: "💱 배달K 한국돈 결제 — QR 보내주세요", p_body: `#${ref} ${dk.name || ""}: ${last.text.slice(0, 60)}`, p_tag: "aidk-" + ref, p_kind: "msg" }); } catch (_) { /* 무시 */ }
+    }
+    await log({ dk_ref: ref, action: "handoff", reason: "💱 한국돈 결제 → GLN 안내 (자동)" });
+    return json({ reply: "🤖 " + reply, handoff: true, reason: "💱 한국돈 결제 — 가게 QR 보내기" });
   }
 
   // 📞 손님이 보낸 필리핀 번호는 주문 메모에 저장 (기사님이 보게)
@@ -268,6 +288,17 @@ Deno.serve(async (req) => {
 
   const { data: st } = await sb.from("shop_settings").select("*").eq("id", 1).single();
   if (!st?.ai_chat_enabled && !dry && !test) return json({ skipped: "disabled" });
+
+  // 💱 한국돈·계좌이체 문의 → GLN 안내 바로 (이 채팅에 아직 안 보냈으면)
+  const krw = KRW_Q.test(`${last.body || ""} ${last.body_en || ""}`) ? krwFaq(st) : null;
+  if (krw && !dry && !(msgs || []).some((m: any) => m.sender !== "cust" && /GLN/.test(m.body || ""))) {
+    const ko = krw.ko + "\n\n결제 QR은 주문 화면에서 결제 방법을 고르면 나와요 🙏";
+    const en = krw.en + "\n\nOur payment QR appears on your order page after you choose the payment method 🙏";
+    await sb.from("chat_messages").insert({ thread_id, sender: "bot", ai: true, body: "🤖 " + ko, body_en: "🤖 " + en });
+    await sb.from("chat_threads").update({ last_at: new Date().toISOString(), last_preview: ("🤖 " + ko).slice(0, 80), cust_unread: (th.cust_unread || 0) + 1 }).eq("id", thread_id);
+    await log({ thread_id, msg_id, action: "replied", reason: "💱 한국돈 결제 → GLN 안내 (자동)" });
+    return json({ ok: true, handoff: false, reply: ko, reply_en: en, reason: "krw" });
+  }
 
   const menu = await loadMenu();
 
