@@ -1087,7 +1087,7 @@ function addItemModal(o, svc){
   const isReq = g => g.required != null ? !!g.required : !isCount(g) && !isMulti(g);
   const code = o.dineNew ? "T" : o.pickOnly ? "" : PT.orderCode(o), dineMode = !o.pickOnly && (!!o.dineNew || PT.isDine(o));
   const priceOf = it => dineMode ? dinePrice(it) : it.price;
-  const ov = modal(o.pickOnly ? `🍽 ${L("메뉴 넣기", "Add a menu item")}` : o.dineNew ? `🍽 ${L("새 다이닝 주문 — 첫 메뉴", "New dine-in order — first item")}` : svc ? `🎁 ${L(`${code} 서비스 추가`, `${code} add a free item`)}` : `➕ ${L(`${code} 메뉴 추가`, `${code} add items`)}`, `
+  const ov = modal(o.pickOnly ? `🍽 ${L("메뉴 넣기", "Add a menu item")}` : o.dineNew ? `🍽 ${L("새 다이닝 주문 ", "New dine-in order")}` : svc ? `🎁 ${L(`${code} 서비스 추가`, `${code} add a free item`)}` : `➕ ${L(`${code} 메뉴 추가`, `${code} add items`)}`, `
     <div class="field"><label>${L("메뉴", "Item")}</label><select id="svMenu" class="note-in" style="margin:0">
       <option value="">✏️ ${L("직접 입력 (메뉴판에 없는 것)", "Type a name (not on the menu)")}</option>
       ${MENU.map(c => `<optgroup label="${esc(c.cat)}">${c.items.map(it => `<option value="${esc(it.id)}">${esc(it.name)} · ${esc(it.en || "")} (${peso(priceOf(it))})${soldOut[it.id] ? " — " + L("품절", "sold out") : ""}</option>`).join("")}</optgroup>`).join("")}
@@ -1101,22 +1101,21 @@ function addItemModal(o, svc){
       <div class="field" style="flex:1;margin:0"><label>${L("메모 (선택, 영수증에 보임)", "Note (optional, on receipt)")}</label><input id="svOpt" placeholder="${L("예: 덜맵게", "e.g. less spicy")}"></div>
       <div class="field" style="width:90px;margin:0"><label>${L("수량", "Qty")}</label><input id="svQty" type="number" min="1" value="1" inputmode="numeric"></div></div>
     <div class="sum-row total" style="margin:0 0 6px"><span>${svc ? L("서비스 (₱0)", "Free (₱0)") : L("추가 금액", "Amount added")}</span><b id="svSum">—</b></div>
-    <p class="hint" style="margin:0 0 10px" ${o.pickOnly ? "hidden" : ""}>${svc
+    ${dineMode ? `<button type="button" class="ghost-btn" id="svPut" style="width:100%;margin:0 0 12px;padding:13px;font-size:16px;font-weight:800">🛒 ${L("담기", "Add to cart")}</button>
+    <div class="calc-box" id="svCart" style="margin:0 0 12px"></div>` : ""}
+    <p class="hint" style="margin:0 0 10px" ${o.pickOnly ? "hidden" : ""}>${dineMode
+      ? L("메뉴를 하나씩 담고, 다 담으면 아래 버튼으로 한 번에 올리세요.", "Put items in the cart one by one, then send them all at once with the button below.") + (svc ? L(" 모두 ₱0 서비스로 들어가요.", " Everything goes in free (₱0).") : "")
+      : svc
       ? L("₱0 으로 추가되고 영수증·손님 주문 내역에 [서비스]로 표시됩니다. 손님 채팅에도 안내가 갑니다.", "Added at ₱0 and shown as [Service] on the receipt and the customer's order. The customer gets a chat message.")
       : L("주문에 추가되고 최종 금액이 바뀝니다. 영수증에 [추가 ADD]로 찍히고, 손님 채팅에 바뀐 금액이 안내됩니다. 이미 입금한 주문이면 손님에게 추가 결제 안내가 뜹니다.", "Added to the order and the total changes. Printed as [ADD] on the receipt; the customer is told the new total in chat. If already paid, the customer is asked to pay the difference.")}</p>`,
   async () => {
+    if(dineMode) return sendCart();
     const r = build(true); if(!r) return false;
     const { line, qty } = r;
     if(o.pickOnly){ delete line.added; delete line.added_at; delete line.byAdmin; o.pickOnly(line); return; }   // 외부 주문 등록 창으로 돌려줌
-    if(o.dineNew){   // 🍽 새 다이닝 주문 만들기
-      delete line.added; delete line.added_at; delete line.byAdmin;
-      try{ const n = await api.createDineOrder([line], null); toast(L(`🍽 T-${n.order_no} 다이닝 주문을 열었어요`, `🍽 T-${n.order_no} opened`), 3500); await loadOrders(); return; }
-      catch(e){ toast(PT.errMsg(e), 5000); return false; }
-    }
     const items = [...JSON.parse(JSON.stringify(o.items || [])), line];
-    const before = o.total;
     const ok = await saveSvcItems(o, items, null);
-    if(ok && !PT.isDine(o)){
+    if(ok){
       const opt = (line.opts || []).map(x => x.ko).join(", "), optEn = (line.opts || []).map(x => x.en).join(", ");
       const msg = svc ? [`🎁 ${line.name}${opt ? ` (${opt})` : ""} ${qty}개를 서비스로 넣어드렸어요! 맛있게 드세요 😊`, `🎁 We added ${line.en}${optEn ? ` (${optEn})` : ""} ×${qty} on the house! Enjoy 😊`]
         : [`➕ 가게에서 ${line.name}${opt ? ` (${opt})` : ""} ${qty}개를 주문에 추가했어요 (+${peso(line.unitPrice * qty)}).${o.total != null ? ` 최종 금액은 ${peso(o.total)}입니다.` : ""}`,
@@ -1135,8 +1134,8 @@ function addItemModal(o, svc){
       : isMulti(g) ? `<div class="chips">${g.choices.map((c, ci) => `<label class="chip" style="cursor:pointer"><input type="checkbox" data-chk="${ci}" style="margin-right:4px">${esc(c.label)}${c.delta ? ` +${peso(c.delta)}` : ""}</label>`).join("")}</div>`
       : `<select class="note-in" style="margin:0" data-one>${isReq(g) ? "" : `<option value="-1">${L("선택 안 함", "None")}</option>`}${g.choices.map((c, ci) => `<option value="${ci}">${esc(c.label)} · ${esc(c.en || "")}${c.delta ? ` (+${peso(c.delta)})` : ""}</option>`).join("")}</select>`}
     </div>`).join("") : "";
-    box.querySelectorAll("input,select").forEach(x => x.oninput = x.onchange = () => build(false));
-    build(false);
+    box.querySelectorAll("input,select").forEach(x => x.oninput = x.onchange = () => { build(false); paintCart(); });
+    build(false); paintCart();
   }
   // 고른 내용으로 주문 줄 만들기 (strict=true 면 빠진 것 안내)
   function build(strict){
@@ -1169,8 +1168,58 @@ function addItemModal(o, svc){
     ov.querySelector("#svSum").textContent = svc ? (line.origUnit ? `${peso(line.origUnit * qty)} → ₱0` : "₱0") : "+" + peso(line.unitPrice * qty);
     return { line, qty };
   }
+  /* 🛒 다이닝 장바구니: 여러 메뉴를 담아 한 번에 올림 (새 주문 · 메뉴 추가 · 서비스) */
+  const cart = []; let sending = false;
+  const okBtn = ov.querySelector("[data-ok]");
+  const pending = () => !!cur() || !!ov.querySelector("#svName").value.trim();   // 고르기만 하고 아직 안 담은 메뉴
+  const sameLine = (a, b) => a.id === b.id && a.unitPrice === b.unitPrice && JSON.stringify(a.opts) === JSON.stringify(b.opts);
+  function putCart(){
+    const r = build(true); if(!r) return false;
+    const same = cart.find(l => sameLine(l, r.line) && l.qty + r.qty <= 50);
+    if(same) same.qty += r.qty; else cart.push(r.line);
+    sel.value = ""; ["#svName", "#svEn", "#svPrice", "#svOpt"].forEach(q => ov.querySelector(q).value = ""); ov.querySelector("#svQty").value = 1;
+    paintOpts(); return true;
+  }
+  function paintCart(){
+    if(!dineMode || sending) return;
+    const wait = pending() ? build(false) : null, lines = wait ? [...cart, wait.line] : cart;
+    const n = lines.reduce((a, l) => a + l.qty, 0), sum = lines.reduce((a, l) => a + l.unitPrice * l.qty, 0);
+    const box2 = ov.querySelector("#svCart");
+    box2.innerHTML = `<div class="sum-row"><b>🛒 ${L("장바구니", "Cart")}</b><span>${cart.length ? "" : L("비어 있어요", "Empty")}</span></div>` + cart.map((l, i) => `<div class="sum-row" style="align-items:center;gap:6px">
+      <span style="flex:1;min-width:0"><b>${esc(svcName(l))}</b>${PT.optChips(l, EN())}</span>
+      <span style="white-space:nowrap;display:flex;align-items:center;gap:4px"><button type="button" class="chip" data-cm="${i}|-1">−</button><b>${l.qty}</b><button type="button" class="chip" data-cm="${i}|1">+</button>
+      <span style="min-width:64px;text-align:right">${peso(l.unitPrice * l.qty)}</span></span></div>`).join("");
+    box2.querySelectorAll("[data-cm]").forEach(b => b.onclick = () => { const [i, d] = b.dataset.cm.split("|").map(Number), l = cart[i];
+      l.qty = Math.min(50, l.qty + d); if(l.qty < 1) cart.splice(i, 1); paintCart(); });
+    okBtn.textContent = (svc ? "🎁 " : "🍽 ") + (n ? L(`${n}개 한 번에 올리기 · ${peso(sum)}`, `Send ${n} item${n > 1 ? "s" : ""} · ${peso(sum)}`) : L("한 번에 올리기", "Send order"));
+  }
+  async function sendCart(){
+    if(sending) return false;   // 두 번 눌러도 한 번만
+    if(pending() && !putCart()) return false;
+    if(!cart.length){ toast(L("메뉴를 먼저 담아주세요", "Add an item first"), 3000); return false; }
+    sending = true; okBtn.disabled = true; let ok = false;
+    try{
+      const lines = JSON.parse(JSON.stringify(cart));
+      if(o.dineNew){
+        lines.forEach(l => { delete l.added; delete l.added_at; delete l.byAdmin; });
+        const n = await api.createDineOrder(lines, null); ok = true;
+        toast(L(`🍽 T-${n.order_no} 다이닝 주문을 열었어요`, `🍽 T-${n.order_no} opened`), 3500);
+        loadOrders().catch(() => {});
+      } else {
+        const now = orders.find(x => x.id === o.id) || o;   // 담는 동안 바뀐 주문이 있으면 최신 내용에 더함
+        ok = await saveSvcItems(now, [...JSON.parse(JSON.stringify(now.items || [])), ...lines], null);
+      }
+    }catch(e){ toast(PT.errMsg(e), 5000); }
+    if(ok) return;
+    sending = false; okBtn.disabled = false; paintCart(); return false;
+  }
+  if(dineMode){
+    ov.querySelector("#svPut").onclick = () => { if(!sending) putCart(); };
+    const leave = () => { if(!sending && (!cart.length || confirm(L("담은 메뉴를 버리고 닫을까요?", "Close and discard the cart?")))) ov.remove(); };
+    ov.querySelector(".close-x").onclick = leave; ov.onclick = e => { if(e.target === ov) leave(); };
+  }
   sel.onchange = paintOpts;
-  ["#svQty", "#svOpt", "#svName", "#svPrice"].forEach(q => ov.querySelector(q).oninput = () => build(false));
+  ["#svQty", "#svOpt", "#svName", "#svEn", "#svPrice"].forEach(q => ov.querySelector(q).oninput = () => { build(false); paintCart(); });
   paintOpts();
 }
 
