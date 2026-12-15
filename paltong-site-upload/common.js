@@ -290,7 +290,7 @@ const stageOf = o => !o ? "new"
   : o.status === "confirmed" && o.cooked_at && o.order_type !== "pickup" ? "cooked"
   : o.status === "delivering" && o.arrived_at && o.order_type !== "pickup" ? "arrived"
   : o.status;
-const payInfo = code => CFG.PAYMENTS[code] || (code === "bank" ? { label: "Metrobank", labelEn: "Metrobank" } : { label: code, labelEn: code });   // bank = 예전 주문 표시용 (Metrobank 결제는 없앰)
+const payInfo = code => CFG.PAYMENTS[code] || (code === "bank" ? { label: "Metrobank", labelEn: "Metrobank" } : code === "credit" ? { label: "📒 외상", labelEn: "Credit (unpaid)" } : { label: code, labelEn: code });   // bank = 예전 주문 표시용 (Metrobank 결제는 없앰)
 /* 주문번호 앞 글자 (40단계): W = 웹사이트 · P = 전화·카카오톡·메세지·바이버 · DK = 외부 기타 · T = 다이닝(홀) */
 const P_CHANNEL_RE = /(전화|카톡|카카오|메세지|메시지|문자|바이버|페이스북|viber|kakao|phone|call|message|sms|facebook)/i;
 const orderPrefix = o => o.order_prefix || (o.source === "dine" ? "T" : o.source === "external" ? (P_CHANNEL_RE.test(o.channel || "") ? "P" : "DK") : "W");
@@ -615,6 +615,11 @@ function errMsg(e){
     [/coupon_invalid/, ["이미 사용했거나 사용할 수 없는 쿠폰입니다", "Coupon is not available"]],
     [/coupon_stack_max:(\d+)/, m2 => [`쿠폰은 한 주문에 ${m2[1]}장까지 쓸 수 있습니다`, `Up to ${m2[1]} coupons per order`]],
     [/coupon_stack_not_allowed/, ["함께 쓸 수 없는 쿠폰이 섞여 있습니다", "These coupons can't be used together"]],
+    [/credit_pin_required/, ["외상은 사장님 비밀번호가 있어야 해요", "Credit needs the owner password"]],
+    [/owner_pin_wrong/, ["사장님 비밀번호(🔒 가격 비밀번호)가 맞지 않아요", "Wrong owner password"]],
+    [/credit_name_required/, ["누구 외상인지 이름을 넣어주세요", "Enter who owes this"]],
+    [/credit_not_ready/, ["접수·입금 확인이 끝난 주문만 외상으로 할 수 있어요", "Only confirmed orders can go on credit"]],
+    [/credit_already_paid/, ["이미 돈을 받은 외상이에요", "This credit was already paid"]],
     [/coupon_over_total:(\d+)/, m2 => [`쿠폰 금액(무료 메뉴 포함)은 음식값 ${peso(m2[1])}보다 적어야 해요`, `Coupons (incl. free items) must be less than the food total ${peso(m2[1])}`]],
     [/item_required/, ["무료로 줄 메뉴를 골라주세요", "Choose the free menu item"]],
     [/coupon_login_required|login_required/, ["로그인이 필요합니다", "Please log in"]],
@@ -810,6 +815,17 @@ function makeSupabaseApi(){
     },
     async updateOrder(id, patch){
       return unwrap(await sb.from("orders").update({ ...patch, updated_at: new Date().toISOString() }).eq("id", id).select().single());
+    },
+    /* 📒 외상 (사장님 12/16): 사장님 비밀번호는 서버에서 확인. 목록 = 아직 안 받은 것 + 최근 60일에 받은 것 */
+    async orderCredit(id, pin, name, phone){ return unwrap(await sb.rpc("admin_order_credit", { p_id: id, p_pin: String(pin || ""), p_name: String(name || ""), p_phone: String(phone || "") })); },
+    async listCredits(){
+      const since = new Date(Date.now() - 60 * 864e5).toISOString();
+      return unwrap(await sb.from("orders").select("id,order_no,order_prefix,source,channel,order_type,order_date,created_at,updated_at,status,payment,total,paid_total,received_amount,received_method,received_diff,received_reason,received_unreported,received_at,received_by,credit_at,credit_name,credit_phone,cust_name,staff_name")
+        .not("credit_at", "is", null).neq("status", "cancelled").or(`payment.eq.credit,received_at.gte.${since}`).order("credit_at").limit(500)) || [];
+    },
+    async creditCollect(id, patch){   // 아직 외상인 것만 → 두 기기에서 눌러도 한 번만
+      const r = unwrap(await sb.from("orders").update({ ...patch, updated_at: new Date().toISOString() }).eq("id", id).eq("payment", "credit").select());
+      if(!r || !r.length) throw new Error("credit_already_paid"); return r[0];
     },
     async receiptUrl(path){
       const d = unwrap(await sb.storage.from("receipts").createSignedUrl(path, 60 * 30));
@@ -1524,7 +1540,7 @@ const api = DEMO ? makeDemoApi() : makeSupabaseApi();
 if(DEMO){   // 데모 모드에서는 기사 기능 없음 (실제 Supabase 연결 필요)
   const no = async () => { throw new Error(T("데모 모드에서는 기사 기능을 쓸 수 없어요 (Supabase 연결 필요)", "Riders need a real Supabase connection")); };
   Object.assign(api, { listRiders: async () => [], createExternalOrder: no, addRider: no, updateRider: no, riderPassword: no, assignRider: no, riderTrail: async () => [], onRidersChange(){},
-    createDineOrder: no, dinePay: no, cashbookPush: no, deleteExternal: no,
+    createDineOrder: no, dinePay: no, orderCredit: no, creditCollect: no, listCredits: async () => [], cashbookPush: no, deleteExternal: no,
     riderDetail: no, saveErrand: no, errandStatus: no, deleteErrand: no, errandTrail: async () => [], onRiderDetailChange(){} });
 }
 
@@ -1582,9 +1598,9 @@ function hallHTML(o, copyLabel, p){
     ${o.store_discount ? `<div class="row"><span>${esc(discEnOf(o.store_discount_label))}</span><span>-${peso(o.store_discount)}</span></div>` : ""}
     <div class="row b lg"><span>TOTAL</span><span>${peso(o.total)}</span></div>
     <div class="hr"></div>
-    <div class="row"><span>Payment</span><span class="b">${o.payment === "cash" ? "Cash" : esc(p.labelEn)}</span></div>
+    <div class="row"><span>Payment</span><span class="b">${o.payment === "cash" ? "Cash" : esc(p.labelEn)}${o.payment === "credit" && o.credit_name ? " · " + esc(o.credit_name) : ""}</span></div>
     ${o._cashGot != null ? `<div class="row"><span>Cash</span><span>${peso(o._cashGot)}</span></div><div class="row b"><span>Change</span><span>${peso(o._cashGot - o.total)}</span></div>` : ""}
-    <div class="c b">${o.status === "done" ? "PAID " : "UNPAID "}${peso(o.total)}</div>
+    <div class="c b">${o.payment === "credit" ? "ON CREDIT - UNPAID " : o.status === "done" ? "PAID " : "UNPAID "}${peso(o.total)}</div>
     ${o.memo ? `<div class="hr"></div><div class="memo"><span class="b">Note:</span> ${esc(o.memo_en || o.memo)}</div>` : ""}
     <div class="hr"></div>
     <div class="c">Thank you!</div>
@@ -1627,7 +1643,7 @@ function receiptDoc(orders, copies = "auto"){
       <div class="hr"></div>
       <div class="row"><span>결제 Payment</span><span class="b">${esc(p.labelEn)}</span></div>
       ${o._cashGot != null ? `<div class="row"><span>받은 돈 Cash</span><span>${peso(o._cashGot)}</span></div><div class="row b"><span>거스름돈 Change</span><span>${peso(o._cashGot - o.total)}</span></div>` : ""}
-      <div class="c b">${isDine(o) ? (o.status === "done" ? "결제완료 PAID " + peso(o.total) : "미결제 UNPAID " + peso(o.total)) : isOnlinePay(o.payment) ? (o.status === "receipt_submitted" ? "영수증 확인중 VERIFYING" : "결제완료 PAID") : (o.order_type === "pickup" ? "매장 현금 CASH AT STORE " : "현금 수령 COLLECT CASH ") + peso(o.total)}</div>
+      <div class="c b">${o.payment === "credit" ? "외상 ON CREDIT " + peso(o.total) : isDine(o) ? (o.status === "done" ? "결제완료 PAID " + peso(o.total) : "미결제 UNPAID " + peso(o.total)) : isOnlinePay(o.payment) ? (o.status === "receipt_submitted" ? "영수증 확인중 VERIFYING" : "결제완료 PAID") : (o.order_type === "pickup" ? "매장 현금 CASH AT STORE " : "현금 수령 COLLECT CASH ") + peso(o.total)}</div>
       <div class="hr"></div>
       ${isDine(o) ? "" : `<div><span class="b">받는분 Name:</span> ${esc(o.cust_name)}</div>
       <div><span class="b">연락처 Tel:</span> ${esc(o.cust_phone)}</div>
@@ -1693,6 +1709,12 @@ function contactHTML(){
     CFG.STORE_PHONE ? `${T("전화·SMS", "Call·SMS")}: <a href="tel:${esc(CFG.STORE_PHONE.replace(/\s/g, ""))}"><b>${esc(CFG.STORE_PHONE)}</b></a>` : "",
     CFG.VIBER_PHONE ? `Viber·WhatsApp: <a href="https://wa.me/${num(CFG.VIBER_PHONE)}" target="_blank" rel="noopener"><b>${esc(CFG.VIBER_PHONE)}</b></a>` : ""].filter(Boolean).join("<br>");
 }
-window.PT = { PROMO_SOJU, promoSojuOn, sojuPromo, deviceKey, deviceFp, isPrivateMode, phoneFake, contactLines, contactHTML, PRINT_SETS, PRINT_SETS_EN, KIND_LABEL, printKinds, manilaDay, bizDay, bizStart, DAY_START_HOUR, orderDay, get menuCfgActive(){ return menuCfgActive; }, loadMenuData, exportMenu, priceSig, politeKo, CATS, get menuOv(){ return menuOv; }, applyMenuOverrides, cleanForTranslate, setTranslateKey, googleTranslate, splitKoEn, msgText, schedLabel, menuToEnglish, matchZone, zoneFee, phoneMask, phoneValue, phoneOk, phoneDigits, phoneFmt, englishOnly, EN_NAME, EN_ADDR, hasHangul, stampRewards, stampText, isMemberPhone, normPhone, phoneEmail, prettyPhone, couponDiscount, couponValue, couponFace, couponsFace, couponCond, couponUsable, COUPON_KINDS, couponKind, stackKey, stackMax, couponStackOk, couponsDiscount, bestCoupons, stackRulesText, repriceLine, setNoSale, get noSale(){ return noSale; }, setJtvPlaces, isJtvAt, jtvPicks, errMsg, CFG, MENU, ITEM_BY_ID, esc, peso, ls, L, T, setLang, get LANG(){ return LANG; },
+/* 📊 마감 종이용 하루 주문: 외상 갚은 돈은 주문한 날이 아니라 받은 날에 넣음 (캐시북과 같게) */
+async function closingOrders(day, list){
+  list = (await list) || []; let cr = []; try{ cr = await api.listCredits(); }catch(e){}
+  const back = o => o.credit_at && o.payment !== "credit" && o.received_at;
+  return list.filter(o => !(back(o) && bizDay(o.received_at) !== day)).concat(cr.filter(o => back(o) && o.status === "done" && bizDay(o.received_at) === day && orderDay(o) !== day));
+}
+window.PT = { closingOrders, PROMO_SOJU, promoSojuOn, sojuPromo, deviceKey, deviceFp, isPrivateMode, phoneFake, contactLines, contactHTML, PRINT_SETS, PRINT_SETS_EN, KIND_LABEL, printKinds, manilaDay, bizDay, bizStart, DAY_START_HOUR, orderDay, get menuCfgActive(){ return menuCfgActive; }, loadMenuData, exportMenu, priceSig, politeKo, CATS, get menuOv(){ return menuOv; }, applyMenuOverrides, cleanForTranslate, setTranslateKey, googleTranslate, splitKoEn, msgText, schedLabel, menuToEnglish, matchZone, zoneFee, phoneMask, phoneValue, phoneOk, phoneDigits, phoneFmt, englishOnly, EN_NAME, EN_ADDR, hasHangul, stampRewards, stampText, isMemberPhone, normPhone, phoneEmail, prettyPhone, couponDiscount, couponValue, couponFace, couponsFace, couponCond, couponUsable, COUPON_KINDS, couponKind, stackKey, stackMax, couponStackOk, couponsDiscount, bestCoupons, stackRulesText, repriceLine, setNoSale, get noSale(){ return noSale; }, setJtvPlaces, isJtvAt, jtvPicks, errMsg, CFG, MENU, ITEM_BY_ID, esc, peso, ls, L, T, setLang, get LANG(){ return LANG; },
   orderPrefix, orderCode, isDine, inClosingWindow, isSvc, svcValue, riderPhone, riderEmail, STATUS, stageOf, payInfo, isOnlinePay, lineName, lineOpt, optList, optLine, optChips, shortName, unitBreak, compressImage, api, DEMO, receiptDoc, printReceipt, toast };
 })();

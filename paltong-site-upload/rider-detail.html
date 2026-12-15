@@ -537,7 +537,7 @@ function doneModal(e){
 function renderOrders(){
   const cur = D.orders || [], past = D.deliveries || [];
   const pill = s => { const x = STATUS[s] || {}; return `<span class="pill" style="background:${x.color || "#888"}">${L(x.ko || s, x.en || s)}</span>`; };
-  const pay = o => o.payment === "cash" ? `💵 ${peso(o.total)}` : `✅ ${peso(o.total)}`;
+  const pay = o => o.payment === "cash" ? `💵 ${peso(o.total)}` : o.payment === "credit" ? `📒 ${L("외상", "Credit")} ${peso(o.total)}` : `✅ ${peso(o.total)}`;
   $("ordBox").innerHTML = `<h2>🛵 ${L("배달", "Deliveries")} ${cur.length ? `<span class="n">${cur.length}</span>` : ""}</h2>
     ${cur.length ? cur.map(o => `<div class="ord"><span class="no">#${esc(o.order_no)}</span>${pill(o.status)}<b data-raw>${esc(o.cust_name)}</b><span class="hint" style="margin:0">${pay(o)}</span>
         <span class="t">${o.picked_up_at ? L(`${tm(o.picked_up_at)} 출발 · ${durText(o.picked_up_at)} 째`, `left ${tm(o.picked_up_at)} · ${durText(o.picked_up_at)}`) : L(`배정 ${tm(o.rider_assigned_at || o.created_at)}`, `assigned ${tm(o.rider_assigned_at || o.created_at)}`)}</span>

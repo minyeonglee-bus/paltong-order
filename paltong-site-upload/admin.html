@@ -181,9 +181,9 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="config.js"></script>
 <script src="menu.js?v=20261117"></script>
-<script src="common.js?v=20261215a"></script>
+<script src="common.js?v=20261216a"></script>
 <script src="qrcode.js"></script>
-<script src="printer.js?v=20261120"></script>
+<script src="printer.js?v=20261216a"></script>
 <script src="admin-i18n.js"></script>
 <script>
 const { CFG, MENU, ITEM_BY_ID, esc, peso, ls, STATUS, payInfo, isOnlinePay, api, toast, printReceipt } = PT;
@@ -275,9 +275,75 @@ async function loadOrders(){
     if(viewDay && !inCache(viewDay)) dayOrders = await api.listOrdersByDay(viewDay).catch(() => dayOrders);
     renderOrders();
     if(!$("diningView").hidden) renderDining();
+    loadCredits(false);
   }catch(e){ console.error(e); toast("주문 불러오기 실패 — 인터넷 연결 확인", 3000); }
 }
 let prevLoaded = false;
+/* ---------------- 📒 외상 (사장님 12/16) ----------------
+   외상 처리 = 사장님 비밀번호(가격 비밀번호) 필요 (서버에서 확인). 돈을 받기 전까지 매출·캐시북에 안 들어가고, 받은 날 받은 방법으로 들어감 */
+let credits = [], creditsAt = 0, creditsBusy = false;
+const creditOpen = () => credits.filter(o => o.payment === "credit");
+const creditSum = l => l.reduce((a, o) => a + (o.total || 0), 0);
+async function loadCredits(force){   // 전송량 아끼기: 1분에 한 번만 (외상 처리·수금 뒤에는 바로)
+  if(creditsBusy || (!force && Date.now() - creditsAt < 60000)) return;
+  creditsBusy = true;
+  try{ const l = await api.listCredits(); creditsAt = Date.now(); const ch = JSON.stringify(l) !== JSON.stringify(credits); credits = l;
+    if(ch){ renderOrders(); if(!$("diningView").hidden) renderDining(); } }
+  catch(e){ creditsAt = Date.now(); console.warn("credits", e); }
+  finally{ creditsBusy = false; }
+}
+const creditTel = o => o.credit_phone ? ` · <a href="tel:${esc(o.credit_phone.replace(/[^\d+]/g, ""))}" data-raw>📞 ${esc(o.credit_phone)}</a>` : "";
+const creditFields = o => `<div class="field"><label>👤 ${L("누구 외상인가요? (꼭 입력)", "Who owes this? (required)")}</label>
+    <input id="crName" type="text" maxlength="80" autocomplete="off" value="${esc(PT.isDine(o) ? "" : o.cust_name || "")}" placeholder="${L("이름", "Name")}" style="font-size:18px"></div>
+  <div class="field"><label>📞 ${L("연락처", "Phone")}</label>
+    <input id="crPhone" type="tel" maxlength="40" autocomplete="off" value="${esc(PT.isDine(o) || o.cust_phone === "-" ? "" : o.cust_phone || "")}" placeholder="09xx xxx xxxx" style="font-size:18px"></div>
+  <div class="field"><label>🔒 ${L("사장님 비밀번호 (🔒 가격 비밀번호)", "Owner password (🔒 price password)")}</label>
+    <input id="crPin" type="password" autocomplete="off" style="font-size:22px;letter-spacing:6px;text-align:center"></div>
+  <p class="hint" style="margin:0 0 12px">${L("외상은 돈을 받기 전까지 캐시북 매출에 안 들어가요. 나중에 📒 외상 목록에서 '돈 받음'을 누르면 받은 날 매출로 들어가요.", "Credit stays out of the Cash Book until paid. Tap 'Got paid' in the 📒 Credit list later — it counts on that day.")}</p>`;
+/* 외상 처리 → true / false(창 그대로) */
+async function saveCredit(o, ov){
+  const nm = ov.querySelector("#crName"), pn = ov.querySelector("#crPin");
+  if(!nm.value.trim()){ toast(L("누구 외상인지 이름을 넣어주세요", "Enter who owes this"), 3000); nm.focus(); return false; }
+  if(!pn.value){ toast(L("사장님 비밀번호를 넣어주세요", "Enter the owner password"), 3000); pn.focus(); return false; }
+  try{ Object.assign(o, await api.orderCredit(o.id, pn.value, nm.value.trim(), ov.querySelector("#crPhone").value.trim())); }
+  catch(e){ toast(PT.errMsg(e), 4500); pn.value = ""; pn.focus(); return false; }
+  toast(L(`📒 ${PT.orderCode(o)} 외상 처리 · ${o.credit_name} · ${peso(o.total)}`, `📒 ${PT.orderCode(o)} on credit · ${o.credit_name} · ${peso(o.total)}`), 4500);
+  return true;
+}
+const creditRefresh = async () => { await loadCredits(true); await loadOrders(); };
+const creditBtnHTML = id => { const l = creditOpen(); return l.length ? `<button class="pill" id="${id}" style="background:#9a3412;border-color:#9a3412;color:#fff;font-weight:800">📒 ${L("외상", "Credit")} <span class="n">${l.length}</span> ${peso(creditSum(l))}</button>` : ""; };
+async function creditListModal(){
+  await loadCredits(true);
+  const open = creditOpen(), back = credits.filter(o => o.payment !== "credit").sort((a, b) => String(b.received_at).localeCompare(String(a.received_at)));
+  const dt = t => new Date(t).toLocaleDateString(EN() ? "en-US" : "ko-KR", { month:"numeric", day:"numeric", timeZone:"Asia/Manila" });
+  const ov = modal(`📒 ${L("외상 목록", "Credit list")}`, `
+    <div class="sum-row total" style="font-size:20px;margin:0 0 10px"><span>${L(`못 받은 외상 ${open.length}건`, `Unpaid: ${open.length}`)}</span><b>${peso(creditSum(open))}</b></div>
+    ${open.map(o => `<div class="calc-box" style="margin:0 0 8px"><div class="sum-row" style="align-items:center"><span><b data-raw style="font-size:17px">${esc(o.credit_name || o.cust_name || "")}</b>${creditTel(o)}<br><span class="hint" style="margin:0">${esc(PT.orderCode(o))} · ${dt(o.credit_at)}</span></span>
+      <span style="text-align:right"><b style="font-size:17px">${peso(o.total)}</b><br>${o.status === "done" ? `<button type="button" class="chip" data-crgot="${o.id}" style="padding:8px 12px;font-size:14px;margin-top:4px">💰 ${L("돈 받음", "Got paid")}</button>` : `<span class="hint" style="margin:0">${L("배달 완료 전", "Not delivered yet")}</span>`}</span></div></div>`).join("") || `<div class="empty-box">${L("못 받은 외상이 없어요", "No unpaid credit")}</div>`}
+    ${back.length ? `<details style="margin:10px 0"><summary class="hint" style="cursor:pointer">${L(`받은 외상 ${back.length}건 (최근 60일)`, `Paid back: ${back.length} (last 60 days)`)}</summary>${back.map(o => `<div class="sum-row" style="font-size:13px"><span><span data-raw>${esc(o.credit_name || "")}</span> · ${esc(PT.orderCode(o))} · ${dt(o.credit_at)} → ${dt(o.received_at)}</span><span>${esc(PAY_NAME(o.received_method || o.payment))} ${peso(o.total)}</span></div>`).join("")}</details>` : ""}`, async () => {}, L("닫기", "Close"));
+  ov.querySelectorAll("[data-crgot]").forEach(b => b.onclick = () => { const o = credits.find(x => x.id === b.dataset.crgot); if(o){ ov.remove(); creditCollectModal(o); } });
+}
+/* 💰 외상 돈 받음 — 받은 방법·금액을 넣고 받은 직원 확인 */
+function creditCollectModal(o){
+  let pay = "cash";
+  const ov = modal(`💰 ${esc(PT.orderCode(o))} ${L("외상 돈 받음", "Credit paid")}`, `
+    <p class="hint" style="margin-top:0">👤 <b data-raw>${esc(o.credit_name || "")}</b>${creditTel(o)}</p>
+    <div class="sum-row total" style="font-size:22px;margin:0 0 12px"><span>${L("받을 금액", "Amount")}</span><b>${peso(o.total)}</b></div>
+    <div class="chips" style="margin:0 0 12px">${[["cash", L("현금", "Cash")], ["gcash", "GCash"], ["maya", "Maya"], ["split", L("🔀 나눠내기", "🔀 Split")]].map(([k, n]) => `<button type="button" class="chip ${k === pay ? "sel" : ""}" data-w="${k}" style="padding:10px 14px;font-size:14px">${n}</button>`).join("")}</div>
+    ${recvBoxHTML(o.total, { split: true })}
+    <p class="hint" style="margin:0 0 8px">${L("오늘 받은 매출로 캐시북에 들어가요.", "Goes into the Cash Book as received today.")}</p>`,
+    async () => {
+      const rec = rv.read(); if(!rec) return false;
+      const payAs = rec.split ? Object.entries(rec.split).sort((a, b) => b[1] - a[1])[0][0] : rec.method;
+      const stf = await staffPick(L(`${o.credit_name || ""} 외상 ${peso(o.total)} 받는 직원`, `Who is collecting ${peso(o.total)} from ${o.credit_name || ""}?`)); if(!stf) return false;
+      try{ const n = await api.creditCollect(o.id, { ...recvPatch(o, rec, 0), payment: payAs, ...(payAs === "cash" ? {} : { paid_total: o.total }), ...(stf.name ? { received_by: stf.name } : {}) });
+        Object.assign(o, n); toast(L(`💰 ${PT.orderCode(o)} 외상 받음 · ${peso(o.total)}`, `💰 ${PT.orderCode(o)} credit paid · ${peso(o.total)}`) + (rec.change ? L(` · 거스름돈 ${peso(rec.change)}`, ` · change ${peso(rec.change)}`) : ""), 5000); }
+      catch(e){ toast(PT.errMsg(e), 5000); if(!/credit_already_paid/.test(String(e.message || e))) return false; }
+      await creditRefresh();
+    }, `💰 ${L("돈 받음", "Got paid")}`);
+  const rv = bindRecv(ov, o.total, () => pay);
+  ov.querySelectorAll("[data-w]").forEach(b => b.onclick = () => { pay = b.dataset.w; ov.querySelectorAll("[data-w]").forEach(x => x.classList.toggle("sel", x === b)); rv.paint(); rv.focus(); });
+}
 
 /* ---------------- 알림 (소리 + 브라우저 알림) ---------------- */
 /* 알림 소리는 기본 ON — 🔔 버튼으로 직접 끄기 전까지 계속 켜져 있음 (이 기기에 기억)
@@ -570,10 +636,12 @@ function renderDaybar(){
     <button class="pill" data-dstep="1" ${!d ? "disabled" : ""} title="${L("다음날", "Next day")}">▶</button>
     <button class="pill" id="cbBtn" style="margin-left:auto;background:#0E6B57;border-color:#0E6B57;color:#fff" title="${L("이 날 완료된 주문을 Paltong Cash Book 매출로 보내기", "Send this day's completed orders to the Paltong Cash Book")}">📒 ${L("캐시북으로", "To Cash Book")}</button>
     ${cReqs.some(r => r.status === "pending" || crNeedsFollow(r)) ? `<button class="pill" id="crBtn" style="background:#b45309;border-color:#b45309;color:#fff;font-weight:800">🧾 ${L("취소 요청", "Cancels")} <span class="n">${cReqs.filter(r => r.status === "pending" || crNeedsFollow(r)).length}</span></button>` : ""}
+    ${creditBtnHTML("crdBtn")}
     <button class="pill" id="dkBtn" style="${dkInbox.length ? "background:#0f766e;border-color:#0f766e;color:#fff;font-weight:800" : ""}">📥 DK${dkInbox.length ? ` <span class="n">${dkInbox.length}</span>` : ""}</button>
     <button class="pill" id="extBtn" style="background:var(--red);border-color:var(--red);color:#fff">➕ ${L("외부 주문", "Outside order")}</button>`;
   $("extBtn").onclick = () => extOrderModal();
   $("dkBtn").onclick = () => dkInboxModal();
+  if($("crdBtn")) $("crdBtn").onclick = () => creditListModal();
   if($("crBtn")) $("crBtn").onclick = () => cancelReqListModal();
   $("cbBtn").onclick = () => cashbookModal(viewDay || today());
   $("daybar").querySelectorAll("[data-day]").forEach(b => b.onclick = () => setViewDay(b.dataset.day));
@@ -610,13 +678,14 @@ function renderDining(){
   const open = dine.filter(o => !["done", "cancelled"].includes(o.status)).sort((a, b) => a.created_at.localeCompare(b.created_at));
   const paid = dine.filter(o => o.status === "done" && PT.orderDay(o) === t).sort((a, b) => b.updated_at.localeCompare(a.updated_at));
   const by = {}; paid.forEach(o => { by[o.payment] = (by[o.payment] || 0) + (o.total || 0); });
-  const total = paid.reduce((a, o) => a + (o.total || 0), 0);
-  V.innerHTML = `<div class="daybar" style="margin-top:12px"><button class="primary-btn sm" id="dnNew" style="width:auto;padding:12px 18px">➕ ${L("새 다이닝 주문 (T)", "New dine-in order (T)")}</button>
+  const total = paid.filter(o => o.payment !== "credit").reduce((a, o) => a + (o.total || 0), 0), nPaid = paid.filter(o => o.payment !== "credit").length;   // 📒 외상은 아직 받은 돈이 아님
+  V.innerHTML = `<div class="daybar" style="margin-top:12px"><button class="primary-btn sm" id="dnNew" style="width:auto;padding:12px 18px">➕ ${L("새 다이닝 주문 (T)", "New dine-in order (T)")}</button>${creditBtnHTML("dnCredit")}
       <span class="hint" style="margin:0;flex:1;min-width:200px">${L("결제 완료 전까지 메뉴를 계속 추가·수정할 수 있어요. 💳 결제 완료를 누르면 잠기고, 결제 완료된 주문만 Cash Book 매출로 들어가요.", "Keep adding items until it's paid. 💳 Paid locks it — only paid orders go to the Cash Book.")}</span></div>
     <div class="grid">${open.length ? open.map(dnCard).join("") : `<div class="empty-box">${L("열린 다이닝 주문이 없어요", "No open dine-in orders")}</div>`}</div>
-    <div class="dayhead" style="margin:0 0 8px"><b>💳 ${L("오늘 결제 완료", "Paid today")} · ${paid.length}${L("건", "")} · ${peso(total)}</b>
-      <span class="hint">${Object.keys(by).map(k => `${k === "cash" ? L("현금", "Cash") : PT.payInfo(k).labelEn} ${peso(by[k])}`).join(" · ")}</span></div>
-    <div class="so-grid">${paid.map(o => `<div class="so-item"><span><b>${esc(PT.orderCode(o))}</b> · ${esc(o.payment === "cash" ? L("현금", "Cash") : PT.payInfo(o.payment).labelEn)} · ${new Date(o.updated_at).toLocaleTimeString(EN() ? "en-US" : "ko-KR", { hour:"numeric", minute:"2-digit", timeZone:"Asia/Manila" })}</span><span><b>${peso(o.total)}</b> <button class="chip" data-dreprint="${o.id}">🖨</button></span></div>`).join("")}</div>`;
+    <div class="dayhead" style="margin:0 0 8px"><b>💳 ${L("오늘 결제 완료", "Paid today")} · ${nPaid}${L("건", "")} · ${peso(total)}</b>
+      <span class="hint">${Object.keys(by).map(k => `${k === "cash" ? L("현금", "Cash") : k === "credit" ? L("📒 외상(못 받음)", "📒 Credit (unpaid)") : PT.payInfo(k).labelEn} ${peso(by[k])}`).join(" · ")}</span></div>
+    <div class="so-grid">${paid.map(o => `<div class="so-item"><span><b>${esc(PT.orderCode(o))}</b> · ${esc(o.payment === "cash" ? L("현금", "Cash") : o.payment === "credit" ? "📒 " + L("외상", "Credit") + " " + (o.credit_name || "") : PT.payInfo(o.payment).labelEn)} · ${new Date(o.updated_at).toLocaleTimeString(EN() ? "en-US" : "ko-KR", { hour:"numeric", minute:"2-digit", timeZone:"Asia/Manila" })}</span><span><b>${peso(o.total)}</b> <button class="chip" data-dreprint="${o.id}">🖨</button></span></div>`).join("")}</div>`;
+  { const b = V.querySelector("#dnCredit"); if(b) b.onclick = () => creditListModal(); }
   V.querySelector("#dnNew").onclick = () => addItemModal({ dineNew: true, items: [] }, false);
   V.querySelectorAll("[data-dreprint]").forEach(b => b.onclick = () => doPrint(dine.find(o => o.id === b.dataset.dreprint)));
   V.querySelectorAll("[data-dn]").forEach(el => {
@@ -670,7 +739,7 @@ const recvHTML = o => o.received_amount == null ? "" : o.received_diff
 /* ---------------- 💰 받은 금액 확인 (46단계) ----------------
    계산 완료 때: 현금 = 받은 돈 입력 선택(비우면 딱 맞게), GCash·Maya·계좌 = 받은 금액 꼭 입력.
    받을 금액과 다르면 '왜 다른지' + '왜 미리 안내 안 했는지'를 써야 완료 */
-const PAY_NAME = m => m === "cash" ? L("현금", "Cash") : m === "gcash" ? "GCash" : m === "maya" ? "Maya" : m === "bank" ? L("계좌이체", "Bank") : m === "split" ? L("나눠 받음", "Split") : (m || "");
+const PAY_NAME = m => m === "cash" ? L("현금", "Cash") : m === "gcash" ? "GCash" : m === "maya" ? "Maya" : m === "bank" ? L("계좌이체", "Bank") : m === "split" ? L("나눠 받음", "Split") : m === "credit" ? L("외상", "Credit") : (m || "");
 /* 🔀 나눠내기 (다이닝 결제 완료) — 현금·GCash·Maya 금액을 따로 넣으면 캐시북에 결제수단마다 1줄 */
 const DP_SPLIT = [["cash", () => L("💵 현금", "💵 Cash")], ["gcash", () => "GCash"], ["maya", () => "Maya"]];
 function recvBoxHTML(due, opts){
@@ -791,26 +860,33 @@ function payCheckModal(o, { due, method, title, okLabel, hint }){
 }
 /* 받은 금액을 주문에 저장 — 46단계 SQL 전이면 경고만 하고 계속 */
 async function saveRecv(o, r, base){
-  const patch = { received_amount: (base || 0) + r.kept, received_method: r.method, received_at: new Date().toISOString() };
-  if(r.split) patch.split_pay = r.split;   // 나눠내기 → 캐시북에 결제수단마다 1줄
-  if(r.from4) patch.pay_from4 = r.from4;   // 🛡 보낸 계좌 끝 4자리 (11/24)
-  if(r.diff){ patch.received_diff = (o.received_diff || 0) + r.diff; patch.received_reason = [o.received_reason, r.reason].filter(Boolean).join(" / "); patch.received_unreported = [o.received_unreported, r.unreported].filter(Boolean).join(" / "); }
-  else if(o.received_diff == null) patch.received_diff = 0;
+  const patch = recvPatch(o, r, base);
   try{ const n = await api.updateOrder(o.id, patch); Object.assign(o, n || patch); return true; }
   catch(e){
     if(/received_|column|schema cache/i.test(String(e.message || e))){ toast(L("⚠️ 46단계 SQL을 실행해야 받은 금액이 저장돼요 (sql/46-received-amount.sql) — 이번 건은 기록 없이 진행", "⚠️ Run SQL step 46 to save received amounts — continuing without it"), 6000); return true; }
     toast(PT.errMsg(e), 5000); return false;
   }
 }
+function recvPatch(o, r, base){
+  const patch = { received_amount: (base || 0) + r.kept, received_method: r.method, received_at: new Date().toISOString() };
+  if(r.split) patch.split_pay = r.split;   // 나눠내기 → 캐시북에 결제수단마다 1줄
+  if(r.from4) patch.pay_from4 = r.from4;   // 🛡 보낸 계좌 끝 4자리 (11/24)
+  if(r.diff){ patch.received_diff = (o.received_diff || 0) + r.diff; patch.received_reason = [o.received_reason, r.reason].filter(Boolean).join(" / "); patch.received_unreported = [o.received_unreported, r.unreported].filter(Boolean).join(" / "); }
+  else if(o.received_diff == null) patch.received_diff = 0;
+  return patch;
+}
 function dinePayModal(o){
   let pay = "cash";
   const ov = modal(`💳 ${esc(PT.orderCode(o))} ${L("결제 완료", "Mark paid")}`, `
     <div class="sum-row total" style="font-size:22px;margin:0 0 12px"><span>${L("받을 금액", "Amount")}</span><b>${peso(o.total)}</b></div>
-    <div class="field"><label>${L("결제 수단", "Paid with")}</label><div class="chips" id="dpWay">${[["cash", L("현금", "Cash")], ["gcash", "GCash"], ["maya", "Maya"], ["split", L("🔀 나눠내기", "🔀 Split")]].map(([k, n]) => `<button type="button" class="chip ${k === pay ? "sel" : ""}" data-w="${k}" style="padding:10px 14px;font-size:14px">${n}</button>`).join("")}</div></div>
-    ${recvBoxHTML(o.total, { split: true })}
+    <div class="field"><label>${L("결제 수단", "Paid with")}</label><div class="chips" id="dpWay">${[["cash", L("현금", "Cash")], ["gcash", "GCash"], ["maya", "Maya"], ["split", L("🔀 나눠내기", "🔀 Split")], ["credit", L("📒 외상", "📒 Credit")]].map(([k, n]) => `<button type="button" class="chip ${k === pay ? "sel" : ""}" data-w="${k}" style="padding:10px 14px;font-size:14px">${n}</button>`).join("")}</div></div>
+    <div id="dpRecv">${recvBoxHTML(o.total, { split: true })}</div>
+    <div id="dpCredit" hidden>${creditFields(o)}</div>
     <label class="hint" style="display:flex;gap:6px;align-items:center;margin:0 0 12px"><input type="checkbox" id="dpPrint" checked> ${L("영수증 인쇄", "Print receipt")}</label>
-    <p class="hint" style="margin:0 0 8px">${L("결제 완료하면 이 주문은 잠겨서 더 고칠 수 없고, 바로 Cash Book 매출로 들어가요.", "After this the order is locked and goes to the Cash Book right away.")}</p>`,
+    <p class="hint" id="dpNote" style="margin:0 0 8px">${L("결제 완료하면 이 주문은 잠겨서 더 고칠 수 없고, 바로 Cash Book 매출로 들어가요.", "After this the order is locked and goes to the Cash Book right away.")}</p>`,
     async ov => {
+      if(pay === "credit"){ if(!(await saveCredit(o, ov))) return false;
+        if(ov.querySelector("#dpPrint").checked) doPrint(o); await creditRefresh(); return; }
       const rec = rv.read(); if(!rec) return false;
       const got = rec.method === "cash" ? rec.got : null;
       // 나눠내면 주문의 결제수단 = 가장 큰 금액 (캐시북은 나눠진 대로 들어감)
@@ -826,7 +902,10 @@ function dinePayModal(o){
       catch(e){ toast(PT.errMsg(e), 5000); return false; }
     }, `💳 ${L("결제 완료", "Paid")}`);
   const rv = bindRecv(ov, o.total, () => pay);
-  ov.querySelectorAll("[data-w]").forEach(b => b.onclick = () => { pay = b.dataset.w; ov.querySelectorAll("[data-w]").forEach(x => x.classList.toggle("sel", x === b)); rv.paint(); rv.focus(); });
+  ov.querySelectorAll("[data-w]").forEach(b => b.onclick = () => { pay = b.dataset.w; ov.querySelectorAll("[data-w]").forEach(x => x.classList.toggle("sel", x === b));
+    const cr = pay === "credit"; ov.querySelector("#dpRecv").hidden = ov.querySelector("#dpNote").hidden = cr; ov.querySelector("#dpCredit").hidden = !cr;
+    ov.querySelector("[data-ok]").textContent = cr ? `📒 ${L("외상 처리", "Put on credit")}` : `💳 ${L("결제 완료", "Paid")}`;
+    if(cr){ ov.querySelector("#crPin").value = ""; ov.querySelector("#crName").focus(); } else { rv.paint(); rv.focus(); } });
   rv.focus();
 }
 
@@ -841,7 +920,7 @@ async function cashbookModal(day){
   try{ list = await api.listOrdersByDay(day); }catch(e){ toast(PT.errMsg(e), 4000); return; }
   list = (list || []).filter(o => PT.orderDay(o) === day);
   /* 결제 완료 기준: 완료(현금 수령·다이닝 결제) 또는 온라인 결제를 관리자가 확인한 주문 (배달 완료 전이어도) */
-  const isPaid = o => o.status === "done" || (["confirmed", "delivering"].includes(o.status) && o.paid_total != null && (o.payment || "cash") !== "cash");   // 현금 = 완료 때, 그 밖 = 영수증 확인 때
+  const isPaid = o => o.payment === "credit" ? false : o.status === "done" || (["confirmed", "delivering"].includes(o.status) && o.paid_total != null && (o.payment || "cash") !== "cash");   // 현금 = 완료 때, 그 밖 = 영수증 확인 때
   const done = list.filter(isPaid).sort((a, b) => (+a.order_no || 0) - (+b.order_no || 0));
   const cancelled = list.filter(o => o.status === "cancelled"), open = list.filter(o => o.status !== "cancelled" && !isPaid(o));
   const rows = done.map(o => ({ id: o.id, no: o.order_no, pfx: PT.orderPrefix(o), amt: Math.round(+(o.status === "done" ? o.total : o.paid_total) || 0), pay: CB_PAY[o.payment] || "CASH", type: cbType(o), at: o.delivered_at || o.updated_at || o.created_at }));
@@ -871,7 +950,7 @@ async function cashbookModal(day){
 /* 💳 하루 매출 = 캐시북과 같은 날짜 기준 (사장님 11/19 "주문톡이랑 캐시북 일치"): 돈 받은 영업일로 셈.
    11/17 영업일 주문부터, 다음 영업일에 결제된 주문은 결제한 날 매출 (SQL cashbook_paid_day.sql 과 같은 규칙, 예: T-23·11/17 → 11/18).
    결제 완료 = 완료(현금·다이닝) 또는 온라인 결제 확인 (캐시북으로 보내는 기준과 같음). 주문 건수는 그대로 주문한 날 기준. */
-const cbPaid = o => o.status === "done" || (["confirmed", "delivering"].includes(o.status) && o.paid_total != null && (o.payment || "cash") !== "cash");
+const cbPaid = o => o.payment === "credit" ? false : o.status === "done" || (["confirmed", "delivering"].includes(o.status) && o.paid_total != null && (o.payment || "cash") !== "cash");
 const cbAmt = o => Math.round(+(o.status === "done" ? o.total : o.paid_total) || 0);
 function cbPayDay(o){ const od = PT.orderDay(o), at = o.received_at || o.receipt_at; if(!at) return od; const pd = PT.bizDay(at); return pd > od && od >= "2026-11-17" ? pd : od; }
 let edgeDay = null, edgeList = [];   // 보는 날의 전날 주문 (전날 주문을 이날 결제한 것 찾기용)
@@ -883,7 +962,7 @@ function edgeOrders(d){
 function dayHead(d, all){
   const live = all.filter(o => PT.orderDay(o) === d), ok = live.filter(o => o.status !== "cancelled");
   const done = live.filter(o => o.status === "done");
-  const pool = new Map(); [...orders, ...(dayOrders || []), ...edgeOrders(d), ...all].forEach(o => pool.set(o.id, o));
+  const pool = new Map(); [...credits, ...orders, ...(dayOrders || []), ...edgeOrders(d), ...all].forEach(o => pool.set(o.id, o));
   const paid = [...pool.values()].filter(o => o.status !== "cancelled" && cbPaid(o) && cbPayDay(o) === d);
   const sales = paid.reduce((a, o) => a + cbAmt(o), 0);
   const tag = o => `${esc(PT.orderPrefix(o))}-${esc(o.order_no)}`, md = x => `${+x.slice(5, 7)}/${+x.slice(8, 10)}`;
@@ -920,13 +999,14 @@ function renderOrders(){
   $("orders").innerHTML = list.length ? days.map(d => dayHead(d, SRC_ALL) + list.filter(o => PT.orderDay(o) === d).map(cardHTML).join("")).join("")
     : dayHead(viewDay || today(), SRC_ALL) + `<div class="empty-box" style="grid-column:1/-1">해당하는 주문이 없습니다</div>`;
   list.forEach(bindCard);
+  $("orders").querySelectorAll("[data-crcard]").forEach(b => b.onclick = () => { const o = list.find(x => x.id === b.dataset.crcard); if(o) creditCollectModal(o); });
   if(focused){ const el = document.querySelector(`[data-draft="${focused}"]`); if(el){ el.focus(); const v = el.value; el.value = ""; el.value = v; } }
 }
 
 function cardHTML(o){
   const pick = o.order_type === "pickup";
   const dine = PT.isDine(o);   // 결제 끝난 다이닝(T)도 목록에 보임 (R17)
-  const st = dine && o.status === "done" ? { ...STATUS.done, ko:"결제 완료", en:"Paid" } : pick && o.status === "delivering" ? { ...STATUS.delivering, ko:"픽업 대기", en:"Waiting for pickup" } : STATUS[PT.stageOf(o)], p = payInfo(o.payment), d = drafts[o.id] || {};
+  const st = dine && o.status === "done" ? { ...STATUS.done, ...(o.payment === "credit" ? { ko:"외상 (못 받음)", en:"On credit" } : { ko:"결제 완료", en:"Paid" }) } : pick && o.status === "delivering" ? { ...STATUS.delivering, ko:"픽업 대기", en:"Waiting for pickup" } : STATUS[PT.stageOf(o)], p = payInfo(o.payment), d = drafts[o.id] || {};
   const warns = dine ? [] : priceWarnings(o);
   const svcOk = !["done","cancelled"].includes(o.status) || priceUnlocked(o);   // 완료된 주문은 🔓 관리자 비밀번호로 열었을 때만
   const itemsHTML = (o.items||[]).map((l, li) => { const add = l.added && !dine;   // ➕추가 = 주문 후에 더 넣은 메뉴 (다이닝은 계속 추가하니까 표시 안 함)
@@ -992,7 +1072,7 @@ function cardHTML(o){
       <div class="btn-row"><button class="ghost-btn sm" data-act="riderforce">🔓 ${L("기사 앱 대신 처리 (관리자 비밀번호 · 사유)", "Override (admin password · reason)")}</button></div>`;
   if(o.status === "confirmed"){
     const cooking = !pick && !dine && !o.cooked_at;   // 🍳 조리 완료 전에는 기사 배정·배송 출발 안 보임 (12/2)
-    action = `<div class="sum-row total"><span>${isOnlinePay(o.payment) ? (extraDue(o) ? L("결제완료 ", "Paid ") + peso(o.paid_total) + L(" + 추가분", " + add-on") : L("결제완료", "Paid")) : "현금 수령 예정"}</span><b>${peso(o.total)}</b></div>
+    action = `<div class="sum-row total"><span>${o.payment === "credit" ? L("📒 외상", "📒 Credit") : isOnlinePay(o.payment) ? (extraDue(o) ? L("결제완료 ", "Paid ") + peso(o.paid_total) + L(" + 추가분", " + add-on") : L("결제완료", "Paid")) : "현금 수령 예정"}</span><b>${peso(o.total)}</b></div>
       ${!pick && !dine && o.cooked_at ? `<p class="hint" style="margin:4px 0;color:#0f766e;font-weight:700">🍳 ${L("조리 완료", "Food ready")} · ${fmtTime(o.cooked_at)}${o.rider_id ? "" : ` — ${L("아래에서 기사를 배정하세요", "assign a rider below")}`}</p>` : ""}
       <div class="btn-row"><button class="ghost-btn sm" data-act="print">🖨 영수증 인쇄${printed[o.id] ? " (다시)" : ""}</button>${pick ? `<button class="primary-btn sm" data-act="ready">🔔 준비 완료 (손님 알림)</button>` : cooking ? `<button class="primary-btn sm green" data-act="cookdone">🍳 ${L("조리 완료", "Food ready")}</button>` : riderOnly ? "" : `<button class="primary-btn sm" data-act="deliver">${o.rider_id ? "🛵 배송 출발" : L("🚚 외부 배송 (라라무브 등)", "🚚 External delivery")}</button>`}</div>
       ${riderOnly && !cooking ? riderHint(L("출발", "start")) : ""}
@@ -1000,7 +1080,7 @@ function cardHTML(o){
       ${o.receipt_path ? `<div class="btn-row"><button class="ghost-btn sm" data-act="showrc">영수증 사진 보기</button></div>` : ""}`;
   }
   if(o.status === "delivering"){
-    action = `${o.arrived_at && !pick ? `<p class="hint" style="margin:0 0 6px;color:#e07b00;font-weight:700">📍 ${L("기사 배송 도착", "Rider arrived")} · ${fmtTime(o.arrived_at)}</p>` : ""}<div class="sum-row total"><span>${isOnlinePay(o.payment) ? "결제완료" : "현금 수령"}</span><b>${peso(o.total)}</b></div>
+    action = `${o.arrived_at && !pick ? `<p class="hint" style="margin:0 0 6px;color:#e07b00;font-weight:700">📍 ${L("기사 배송 도착", "Rider arrived")} · ${fmtTime(o.arrived_at)}</p>` : ""}<div class="sum-row total"><span>${o.payment === "credit" ? L("📒 외상", "📒 Credit") : isOnlinePay(o.payment) ? "결제완료" : "현금 수령"}</span><b>${peso(o.total)}</b></div>
       ${pick ? `<p class="hint" style="margin:6px 0">${L("🏃 손님에게 '픽업 준비 완료'가 표시되고 있습니다.", "🏃 The customer sees 'Ready for pickup'.")} ${isOnlinePay(o.payment) ? "" : L(`매장에서 현금 ${peso(o.total)} 받기`, `Collect ${peso(o.total)} cash at the store`)}</p>` : `<div class="hint" style="margin:6px 0">${o.tracking_url ? `📍 <a href="${esc(o.tracking_url)}" target="_blank" rel="noopener">배달 위치 링크</a> (손님 화면에 '위치 확인' 버튼 표시 중)` : "📍 위치 링크 없음"} <button class="chip" data-act="tracklink">${o.tracking_url ? "링크 수정" : "링크 입력"}</button>${o.tracking_url ? ` <button class="chip" data-act="sharelink">🔗 ${L("손님에게 보내기", "Send to customer")}</button>` : ""}</div>
       ${!o.rider_id && o.ll_driver_name ? `<div class="hint" style="margin:0 0 6px">🛵 ${L("라라무브 기사", "Lalamove rider")} <b data-raw>${esc(o.ll_driver_name)}</b>${o.ll_driver_phone ? ` · <a href="tel:${esc(o.ll_driver_phone.replace(/[^\d+]/g, ""))}" data-raw>${esc(o.ll_driver_phone)}</a>` : ""} <button class="chip" data-act="llmodal">✏️</button></div>` : ""}
       <div class="hint" style="margin-bottom:6px">배달비 ${peso(o.delivery_fee)} ${o.fee_source ? `<span class="en">${feeSrcLabel(o)}</span>` : ""} <button class="chip" data-act="editfee">✏️ 배달료 수정</button></div>`}
@@ -1019,7 +1099,7 @@ function cardHTML(o){
   return `<div class="ocard ${needsAction(o) ? "urgent" : ""}" data-id="${o.id}">
     <div class="ohead"><span class="no">${esc(PT.orderCode(o))}</span>
       <span class="status-pill" style="background:${st.color}">${L(st.ko, st.en)}</span>
-      <button type="button" class="status-pill" data-act="editpay" title="${L("결제 방법 바꾸기 (완료 전: 받은 직원 비밀번호 · 완료 후: 관리자 비밀번호)", "Change payment method (before done: staff password · after: admin password)")}" style="border:0;cursor:pointer;background:${o.received_method === "split" ? "#7a5cd3" : isOnlinePay(o.payment) ? "#2a6fd3" : "#6b6b6b"}">${o.received_method === "split" ? `🔀 ${L("나눠 받음", "Split")}` : dine && o.payment === "cash" ? L("현금", "Cash") : esc(L(p.label, p.labelEn || p.label))} ✎</button>
+      <button type="button" class="status-pill" data-act="editpay" title="${L("결제 방법 바꾸기 (완료 전: 받은 직원 비밀번호 · 완료 후: 관리자 비밀번호)", "Change payment method (before done: staff password · after: admin password)")}" style="border:0;cursor:pointer;background:${o.payment === "credit" ? "#9a3412" : o.received_method === "split" ? "#7a5cd3" : isOnlinePay(o.payment) ? "#2a6fd3" : "#6b6b6b"}">${o.received_method === "split" ? `🔀 ${L("나눠 받음", "Split")}` : dine && o.payment === "cash" ? L("현금", "Cash") : esc(L(p.label, p.labelEn || p.label))}${o.payment === "credit" && o.credit_name ? ` · <span data-raw>${esc(o.credit_name)}</span>` : ""} ✎</button>
       ${dine ? `<span class="status-pill" style="background:#e5a731">🍽 ${L("다이닝", "Dining")}</span>` : ""}
       ${o.scheduled_at ? `<span class="status-pill" style="background:#c2410c">⏰ ${L("예약", "Scheduled")} ${schedText(o.scheduled_at)}</span>` : ""}
       ${pick && !dine ? `<span class="status-pill" style="background:#7a5cd3">🏃 픽업</span>` : ""}
@@ -1041,6 +1121,7 @@ function cardHTML(o){
       ${o.tip > 0 ? `<div class="sum-row" style="color:#0f766e;font-weight:800"><span>💝 ${L("팁", "Tip")}</span><b>+${peso(o.tip)}</b></div>` : ""}</div>
     ${warns.length ? `<div class="warn">⚠ 가격 확인 필요<br>${warns.map(esc).join("<br>")}</div>` : ""}
     ${recvHTML(o)}
+    ${o.payment === "credit" && o.status === "done" ? `<div class="btn-row"><button class="primary-btn sm green" data-crcard="${o.id}">💰 ${L("외상 돈 받음", "Got paid")} · ${peso(o.total)}</button></div>` : ""}
     ${o.items_added_at && !["done","cancelled"].includes(o.status) ? `<div class="warn">➕ ${fmtTime(o.items_added_at)} ${L("손님이 메뉴를 추가했습니다 — 주방에 알려주세요", "the customer added items — tell the kitchen")}${["confirmed","delivering"].includes(o.status) ? ` <button class="chip" data-act="print">🖨 다시 인쇄</button>` : ""}</div>` : ""}
     ${o.payment !== "cash" && o.paid_total != null && o.paid_total > (o.total || 0) && !["cancelled"].includes(o.status) ? `<div class="warn">${L(`💸 손님이 ${peso(o.paid_total - o.total)} 더 냈습니다 (배달비 조정·무료배달) — 돌려주거나 다음 주문에서 차감하세요`, `💸 The customer overpaid ${peso(o.paid_total - o.total)} (fee changed / free delivery) — refund it or deduct next time`)}</div>` : ""}
     ${extraDue(o) && ["receipt_submitted","confirmed","delivering"].includes(o.status) ? `<div class="calc-box" style="border:2px solid var(--red)">
@@ -1970,8 +2051,8 @@ async function act(o, a, btn){
 
   }
   // 🛡 이미 결제 확인된 쿠폰 주문도 완료할 때 같이 받아 가는 쿠폰 주문 확인 (11/24)
-  if(a === "done" && !PT.isDine(o) && isCouponOrder(o) && !((o.payment || "cash") === "cash" || o.received_amount == null) && !(await couponFraudOk(o, null))) return;
-  if(a === "done" && o.total != null && !PT.isDine(o) && ((o.payment || "cash") === "cash" || o.received_amount == null)){
+  if(a === "done" && o.payment !== "credit" && !PT.isDine(o) && isCouponOrder(o) && !((o.payment || "cash") === "cash" || o.received_amount == null) && !(await couponFraudOk(o, null))) return;
+  if(a === "done" && o.payment !== "credit" && o.total != null && !PT.isDine(o) && ((o.payment || "cash") === "cash" || o.received_amount == null)){
     // 💰 배달·픽업 완료: 현금 = 받은 돈(선택, 거스름돈 계산) · 온라인 결제인데 아직 받은 금액 기록이 없으면 꼭 입력
     const pick = o.order_type === "pickup", m = o.payment || "cash";
     const rec = await payCheckModal(o, { due: o.total, method: m, title: `${m === "cash" ? "💵" : "💳"} ${esc(PT.orderCode(o))} ${pick ? L("픽업 완료", "Pickup done") : L("배달 완료", "Delivered")}`,
@@ -2169,7 +2250,7 @@ $("printerBtn").onclick = () => {
     catch(e){ q("#pstat").textContent = "연결 실패: " + (e.message || e); paintPrinterBtn(false); }
   };
   q("#pnote").onclick = () => { close(); PTPrinter.openNoteEditor({ en: EN(),
-    loadOrders: day => day === today() ? Promise.resolve(orders.filter(o => PT.orderDay(o) === day)) : api.listOrdersByDay(day),
+    loadOrders: day => PT.closingOrders(day, day === today() ? orders.filter(o => PT.orderDay(o) === day) : api.listOrdersByDay(day)),
     onPrint: (note, copies) => PTPrinter.print([{ _note: note }], copies) }); };
   q("#ptest").onclick = async () => {
     q("#pstat").textContent = "인쇄 데이터 보내는 중…";
@@ -2473,6 +2554,8 @@ function openCatManager(){
 }
 /* 💳 결제 방법 바꾸기 — 완료된 주문 · 이미 받은 주문도 가격 비밀번호를 넣으면 수정 (캐시북도 자동으로 맞춰짐) */
 function editPayModal(o){
+  if(o.payment === "credit" && o.status === "done") return creditCollectModal(o);   // 📒 외상은 '돈 받음'으로만 바꿈
+  const canCredit = o.payment !== "credit" && ["confirmed", "delivering", "done"].includes(o.status);
   const total = o.total ?? o.subtotal ?? 0, done = o.status === "done" || o.received_amount != null || o.paid_total != null;
   const cur = o.received_method === "split" ? "split" : (o.payment || "cash");
   const WAYS = [["cash", L("💵 현금", "💵 Cash")], ["gcash", "GCash"], ["maya", "Maya"]];   // Metrobank(계좌이체) 결제는 없앰
@@ -2480,13 +2563,16 @@ function editPayModal(o){
   const ov = modal(`💳 ${esc(PT.orderCode(o))} ${L("결제 방법 바꾸기", "Change payment method")}`, `
     <p class="hint" style="margin-top:0">${L("지금", "Now")}: <b>${esc(cur === "split" ? L("나눠 받음", "Split") : PAY_NAME(cur))}</b> · ${L("금액", "Amount")} <b>${peso(total)}</b>${done ? ` · <span style="color:#b45309">${L("완료·결제된 주문 — 비밀번호 필요", "Done/paid order — password needed")}</span>` : ""}</p>
     <div class="chips" id="epWays">${WAYS.map(([k, n]) => `<button type="button" class="chip ${cur === k ? "sel" : ""}" data-pw="${k}" style="padding:10px 14px;font-size:15px">${n}</button>`).join("")}
-      <button type="button" class="chip ${cur === "split" ? "sel" : ""}" data-pw="split" style="padding:10px 14px;font-size:15px">🔀 ${L("나눠 받음", "Split")}</button></div>
+      <button type="button" class="chip ${cur === "split" ? "sel" : ""}" data-pw="split" style="padding:10px 14px;font-size:15px">🔀 ${L("나눠 받음", "Split")}</button>
+      ${canCredit ? `<button type="button" class="chip" data-pw="credit" style="padding:10px 14px;font-size:15px">📒 ${L("외상", "Credit")}</button>` : ""}</div>
+    ${canCredit ? `<div id="epCredit" style="margin:12px 0 0" hidden>${creditFields(o)}</div>` : ""}
     <div id="epSplit" class="calc-box" style="margin:10px 0 0" ${cur === "split" ? "" : "hidden"}>
       ${WAYS.map(([k, n]) => `<div class="field" style="margin:0 0 8px;display:flex;gap:8px;align-items:center"><label style="width:110px;margin:0">${n}</label><input type="number" inputmode="numeric" min="0" data-sp="${k}" value="${+sp[k] || ""}" placeholder="0" style="font-size:16px"></div>`).join("")}
       <div class="sum-row total" id="epSum"><span>${L("합계", "Total")}</span><b>—</b></div></div>
-    <p class="hint" style="margin:10px 0 0">🔒 ${L("저장할 때 가격 비밀번호를 물어봐요. 매출·캐시북의 결제 방법도 같이 바뀌어요.", "You'll be asked for the price password. Sales and the Cash Book are updated too.")}</p>`,
+    <p class="hint" id="epNote" style="margin:10px 0 0">🔒 ${L("저장할 때 가격 비밀번호를 물어봐요. 매출·캐시북의 결제 방법도 같이 바뀌어요.", "You'll be asked for the price password. Sales and the Cash Book are updated too.")}</p>`,
     async ov => {
       const way = ov._way;
+      if(way === "credit" && canCredit){ if(!(await saveCredit(o, ov))) return false; await creditRefresh(); return; }
       let patch;
       if(way === "split"){
         const parts = {}; ov.querySelectorAll("[data-sp]").forEach(i => { const v = Math.max(0, Math.round(+i.value || 0)); if(v) parts[i.dataset.sp] = v; });
@@ -2516,7 +2602,7 @@ function editPayModal(o){
   ov._way = cur;
   const paintSum = () => { const sum = [...ov.querySelectorAll("[data-sp]")].reduce((a, i) => a + Math.max(0, Math.round(+i.value || 0)), 0), d = sum - total;
     ov.querySelector("#epSum b").innerHTML = `${peso(sum)}${sum ? (d === 0 ? ` <span style="color:var(--green)">✔</span>` : ` <span style="color:var(--red)">${d > 0 ? "+" : "−"}${peso(Math.abs(d))}</span>`) : ""}`; };
-  ov.querySelectorAll("[data-pw]").forEach(b => b.onclick = () => { ov._way = b.dataset.pw; ov.querySelectorAll("[data-pw]").forEach(x => x.classList.toggle("sel", x === b)); ov.querySelector("#epSplit").hidden = ov._way !== "split"; paintSum(); });
+  ov.querySelectorAll("[data-pw]").forEach(b => b.onclick = () => { ov._way = b.dataset.pw; ov.querySelectorAll("[data-pw]").forEach(x => x.classList.toggle("sel", x === b)); ov.querySelector("#epSplit").hidden = ov._way !== "split"; if(canCredit){ ov.querySelector("#epCredit").hidden = ov._way !== "credit"; ov.querySelector("#epNote").hidden = ov._way === "credit"; } paintSum(); });
   ov.querySelectorAll("[data-sp]").forEach(i => i.oninput = paintSum); paintSum();
 }
 /* 🙋 주문 받은 직원 본인 비밀번호 확인 (관리자 비밀번호도 OK) → true / false */

@@ -100,9 +100,9 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="config.js"></script>
 <script src="menu.js"></script>
-<script src="common.js?v=20261215a"></script>
+<script src="common.js?v=20261216a"></script>
 <script src="qrcode.js"></script>
-<script src="printer.js?v=20261120"></script>
+<script src="printer.js?v=20261216a"></script>
 <script>
 const { api, ls, toast, esc } = PT;
 const $ = id => document.getElementById(id);
@@ -255,7 +255,7 @@ async function pump(force){
   finally{ busy = false; paintState(); jobsIfNew(force); }
 }
 $("noteBtn").onclick = () => PTPrinter.openNoteEditor({ en: lang === "en",
-  loadOrders: day => api.listOrdersByDay(day),
+  loadOrders: day => PT.closingOrders(day, api.listOrdersByDay(day)),
   onPrint: async (note, copies) => {
     const job = { payload: { _note: note }, copies };
     const b = await bytesFor(job);

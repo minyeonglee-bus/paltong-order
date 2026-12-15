@@ -100,9 +100,9 @@ function drawReceipt(o, copyLabel, kitchen){
   if(o.tip > 0) row(B("팁", "Tip"), "+" + peso(o.tip));   // 💝 Add/DC 팁 (53단계)
   row(B("합계", "TOTAL"), peso(o.total), { size:30, bold:true });
   hr();
-  row(B("결제", "Payment"), isDine && o.payment === "cash" ? "Cash" : (p.labelEn || p.label), { bold:true });
+  row(B("결제", "Payment"), isDine && o.payment === "cash" ? "Cash" : (p.labelEn || p.label) + (o.payment === "credit" && o.credit_name ? " · " + o.credit_name : ""), { bold:true });
   if(o._cashGot != null){ row(B("받은 돈", "Cash"), peso(o._cashGot)); row(B("거스름돈", "Change"), peso(o._cashGot - o.total), { bold:true }); }
-  text(isDine ? (o.status === "done" ? `PAID ${peso(o.total)}` : `UNPAID ${peso(o.total)}`)
+  text(o.payment === "credit" ? `${B("외상", "ON CREDIT")} ${peso(o.total)}` : isDine ? (o.status === "done" ? `PAID ${peso(o.total)}` : `UNPAID ${peso(o.total)}`)
     : isOnlinePay(o.payment) ? (o.status === "receipt_submitted" ? "영수증 확인중 VERIFYING" : "결제완료 PAID")
     : `${o.order_type === "pickup" ? "매장 현금 CASH AT STORE" : "현금 수령 COLLECT"} ${peso(o.total)}`, { size:26, bold:true, align:"center" });
   hr();
@@ -196,7 +196,7 @@ function cashCheck(cashSales, counts, float, en){
 }
 function closingText(orders, day, en, counts, float){
   const T = (k, e) => en ? e : k;
-  const list = orders || [], live = list.filter(o => o.status !== "cancelled"), done = live.filter(o => o.status === "done");
+  const list = orders || [], live = list.filter(o => o.status !== "cancelled"), credit = live.filter(o => o.status === "done" && o.payment === "credit"), done = live.filter(o => o.status === "done" && o.payment !== "credit");   // 📒 외상은 받기 전까지 매출 아님
   const byPay = { cash: 0, gcash: 0, maya: 0, bank: 0 };
   done.forEach(o => { const k = byPay[o.payment] != null ? o.payment : "cash"; byPay[k] += o.total || 0; });
   const S = done.reduce((s, o) => s + (o.total || 0), 0);
@@ -204,7 +204,8 @@ function closingText(orders, day, en, counts, float){
   L.push(`# S = Cash+GCash+Maya+Metro`);
   PAY4.forEach(([k, n]) => L.push(`${n} | ${PESO(byPay[k])}`));
   L.push(`# S | ${PESO(S)}`);
-  L.push(`${T("완료", "Done")} ${done.length} · ${T("미완료", "Open")} ${live.length - done.length} · ${T("취소", "Cancelled")} ${list.length - live.length}`);
+  if(credit.length) L.push(`${T("외상 (못 받음)", "Credit (unpaid)")} ${credit.length} | ${PESO(credit.reduce((s, o) => s + (o.total || 0), 0))}`);
+  L.push(`${T("완료", "Done")} ${done.length} · ${T("미완료", "Open")} ${live.length - done.length - credit.length} · ${T("취소", "Cancelled")} ${list.length - live.length}`);
   L.push("---");
   L.push(`# E = Cash+GCash+Maya+Metro`);
   PAY4.forEach(([, n]) => L.push(`${n} | ₱________`));

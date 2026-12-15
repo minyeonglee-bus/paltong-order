@@ -355,6 +355,7 @@ const nav = (o, app) => {
 const tm = d => d ? new Date(d).toLocaleTimeString(LANG === "en" ? "en-US" : "ko-KR", { hour:"numeric", minute:"2-digit" }) : "";
 function moneyHTML(o){
   if(o.payment === "cash") return `<div class="money cash"><span>💵 ${T("현금 받기", "Collect cash")}</span><big>${peso(o.total)}</big></div>`;
+  if(o.payment === "credit") return `<div class="money paid"><span>📒 ${T("외상 — 돈 받지 마세요", "On credit — do not collect")}</span><big>${peso(o.total)}</big></div>`;
   const due = o.paid_total != null && o.total > o.paid_total ? o.total - o.paid_total : 0;
   return due ? `<div class="money cash"><span>⚠️ ${T("추가금 미결제 — 매장 확인", "Extra unpaid — ask store")}</span><big>${peso(due)}</big></div>`
              : `<div class="money paid"><span>✅ ${T("결제 완료 — 돈 받지 마세요", "Paid — do not collect")}</span><big>${peso(o.total)}</big></div>`;
