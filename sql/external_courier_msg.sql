@@ -46,6 +46,8 @@ begin
     elsif public.order_courier_name(new) is not null then
       perform public.order_courier_post(new.id);   -- 🚚 외부 배송업체
       return new;
+    elsif new.source = 'external' and new.channel = 'DK' then
+      return new;   -- 배달K가 출발을 직접 알려주므로 생략 (사장님 12/15)
     else
       v_ko := s.msg_delivering; v_en := s.msg_delivering_en;
       if new.tracking_url is not null and coalesce(trim(v_ko), '') <> '' then
