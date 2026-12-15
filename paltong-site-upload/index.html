@@ -126,7 +126,7 @@
 <script>window.PT_AUTH_KEY = "paltong_member_auth";</script>
 <script src="config.js"></script>
 <script src="menu.js"></script>
-<script src="common.js?v=20261120d"></script>
+<script src="common.js?v=20261215a"></script>
 <script src="address.js"></script>
 <script>
 const { CFG, MENU, ITEM_BY_ID, esc, peso, ls, L, T, STATUS, payInfo, isOnlinePay, api, toast } = PT;
@@ -352,7 +352,7 @@ function paintClosed(closed){
 /* 영업 상태 다시 확인 (관리자가 바꾸면 실시간으로 · 혹시 끊겨도 1분마다) */
 async function reloadStoreStatus(){
   try{
-    const st = await api.getSettings(); if(!st) return;
+    const st = await (api.getStoreState || api.getSettings)(); if(!st) return;
     const was = isClosed(); shopSettings = { ...(shopSettings || {}), ...st };
     if(was !== isClosed()){ renderMenu(); if(isClosed()) toast(T("영업이 종료되어 주문이 잠시 닫혔어요", "We just closed — ordering is paused"), 4000); else toast(T("영업을 시작했어요! 지금 주문할 수 있어요", "We're open! You can order now"), 3500); }
   }catch(e){}

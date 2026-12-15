@@ -181,7 +181,7 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="config.js"></script>
 <script src="menu.js?v=20261117"></script>
-<script src="common.js?v=20261118a"></script>
+<script src="common.js?v=20261215a"></script>
 <script src="qrcode.js"></script>
 <script src="printer.js?v=20261120"></script>
 <script src="admin-i18n.js"></script>
@@ -3176,7 +3176,16 @@ const isOurTrack = o => !!o.tracking_url && o.tracking_url.includes("/track?id="
 function kmBetween(a, b){ const R = 6371, r = x => x * Math.PI / 180, dLat = r(b.lat - a.lat), dLng = r(b.lng - a.lng);
   const h = Math.sin(dLat/2)**2 + Math.cos(r(a.lat)) * Math.cos(r(b.lat)) * Math.sin(dLng/2)**2; return 2 * R * Math.asin(Math.sqrt(h)); }
 
+/* 기사 위치가 몇 초마다 들어와도 새로고침은 묶어서: 기사 화면을 보는 중이면 8초, 아니면 30초에 한 번 (전송량 절약 12/15) */
+let rdLast = 0;
+function ridersSoon(p){
+  const now = p && p.table && p.table !== "rider_locations";   // 출퇴근·심부름 변경은 바로
+  if(window._rdt){ if(!now) return; clearTimeout(window._rdt); }
+  const gap = now ? 0 : $("ridersView").hidden ? 30000 : 8000;
+  window._rdt = setTimeout(() => { window._rdt = null; loadRiders(); }, Math.max(400, rdLast + gap - Date.now()));
+}
 async function loadRiders(){
+  rdLast = Date.now();
   try{ riders = await api.listRiders(); }catch(e){ if(!/데모|Supabase connection/.test(String(e.message))) console.warn("riders", e); return; }
   const sig = riders.map(r => [r.user_id, r.name, r.active, r.on_duty, Math.floor((locAge(r) ?? 9e9) / 60)].join(":")).join("|");
   if(sig !== rdSig){ rdSig = sig;
@@ -4494,7 +4503,7 @@ function paintStoreBtn(){
   bn.hidden = !!storeOpen;
   bn.innerHTML = L("🔴 지금 <b>영업 종료</b> 상태예요 — 손님 화면의 모든 메뉴가 닫혀 있고 새 주문을 받지 않아요. (외부 주문 등록은 가능)", "🔴 The store is <b>closed</b> — all menus are closed for customers and new orders are blocked.");
 }
-async function loadStoreStatus(){ try{ const st = await api.getSettings(); storeOpen = !st || st.store_open !== false; }catch(e){} paintStoreBtn(); }
+async function loadStoreStatus(){ try{ const st = await (api.getStoreState || api.getSettings)(); storeOpen = !st || st.store_open !== false; }catch(e){} paintStoreBtn(); }
 async function toggleStore(){
   if(storeOpen === null) return;
   const next = !storeOpen;
@@ -4537,21 +4546,21 @@ function startApp(){
   api.getMenuStatus({ includeHidden: true }).then(m => { soldOut = m; }).catch(() => {});   // 할인가·카테고리 반영 (가격 확인용) $("demoBanner").hidden = !PT.DEMO; paintPrinterBtn(false);
   loadOrders();
   loadRiders();
-  try{ api.onRidersChange(() => { clearTimeout(window._rdt); window._rdt = setTimeout(loadRiders, 400); }); }catch(e){}
-  setInterval(() => { if(!$("ridersView").hidden || riders.some(r => r.on_duty)) loadRiders(); }, 20000);
+  try{ api.onRidersChange(ridersSoon); }catch(e){}
+  setInterval(() => { if((!$("ridersView").hidden || riders.some(r => r.on_duty)) && Date.now() - rdLast > 25000) loadRiders(); }, 30000);
   api.getSettings().then(st => { PT.setTranslateKey(st && st.google_maps_key); gGeoKey = (st && st.google_maps_key) || null; }).catch(() => {});   // Google 번역 키
   api.onOrdersChange(() => { clearTimeout(window._lt); window._lt = setTimeout(loadOrders, 300); });
-  setInterval(loadOrders, 15000);          // 실시간 연결이 끊겨도 15초마다 새로고침
+  setInterval(loadOrders, 20000);          // 실시간 연결이 끊겨도 20초마다 확인 (바뀐 주문만 받음)
   loadDkInbox(true);
   try{ api.onDkInbox(() => loadDkInbox()); }catch(e){}
   setInterval(() => loadDkInbox(), 20000);
   refreshReviewCount();
   loadThreads();
   try{ api.onChatChange(() => { clearTimeout(window._ct); window._ct = setTimeout(loadThreads, 300); }); }catch(e){}
-  setInterval(loadThreads, 20000);
-  loadCancelReqs(); try{ api.onCancelReq(() => { clearTimeout(window._crt); window._crt = setTimeout(loadCancelReqs, 300); }); }catch(e){} setInterval(loadCancelReqs, 30000);   // 🧾 취소 요청
+  setInterval(loadThreads, 30000);
+  loadCancelReqs(); try{ api.onCancelReq(() => { clearTimeout(window._crt); window._crt = setTimeout(loadCancelReqs, 300); }); }catch(e){} setInterval(loadCancelReqs, 60000);   // 🧾 취소 요청
   try{ api.onReviewsChange(() => { clearTimeout(window._rt); window._rt = setTimeout(() => { refreshReviewCount(); if(rvView) loadReviews(); }, 400); }); }catch(e){}
-  setInterval(() => { refreshReviewCount(); if(rvView) loadReviews(); }, 60000);
+  setInterval(() => { refreshReviewCount(); if(rvView) loadReviews(); }, 300000);
   setInterval(() => { if(!document.activeElement || !document.activeElement.dataset || !document.activeElement.dataset.draft) renderOrders(); }, 60000); // '몇 분 전' 갱신
 }
 /* 🛵 기사 관리 창: 기사 화면만, 주문·채팅 알림 없음 */
@@ -4563,8 +4572,8 @@ function startRidersWindow(){
   const f = QS.get("focus"); if(f != null) rdFocus = f === "add" ? "" : f;
   loadOrders().catch(() => {});   // 주문 카드의 기사 정보용 (알림은 안 울림)
   showView("riders");
-  try{ api.onRidersChange(() => { clearTimeout(window._rdt); window._rdt = setTimeout(loadRiders, 400); }); }catch(e){}
-  setInterval(loadRiders, 15000);
+  try{ api.onRidersChange(ridersSoon); }catch(e){}
+  setInterval(() => { if(Date.now() - rdLast > 12000) loadRiders(); }, 15000);
   api.getSettings().then(st => { gGeoKey = (st && st.google_maps_key) || null; }).catch(() => {});
   window.SUB_WIN_READY = "riders";
 }
@@ -4579,8 +4588,8 @@ function startDiningWindow(){
   loadStaff().then(() => renderDining()).catch(() => {});
   loadOrders();
   api.onOrdersChange(() => { clearTimeout(window._lt); window._lt = setTimeout(loadOrders, 300); });
-  setInterval(loadOrders, 15000);
-  loadCancelReqs(); try{ api.onCancelReq(() => { clearTimeout(window._crt); window._crt = setTimeout(loadCancelReqs, 300); }); }catch(e){} setInterval(loadCancelReqs, 30000);
+  setInterval(loadOrders, 20000);
+  loadCancelReqs(); try{ api.onCancelReq(() => { clearTimeout(window._crt); window._crt = setTimeout(loadCancelReqs, 300); }); }catch(e){} setInterval(loadCancelReqs, 60000);
   setInterval(() => { if(!document.querySelector(".overlay")) renderDining(); }, 60000);   // '몇 분째' 갱신
   window.SUB_WIN_READY = "dining";
 }

@@ -702,6 +702,21 @@ function makeSupabaseApi(){
     auth: { persistSession: true, storageKey: window.PT_AUTH_KEY || "paltong_admin_auth" }
   });
   const unwrap = ({ data, error }) => { if(error) throw error; return data; };
+  /* 📉 전송량 절약 (12/15, sql/egress_delta.sql): 이미 가진 줄의 지문을 보내고 바뀐 줄만 받음.
+     매번 새 객체로 돌려줌(화면에서 고쳐 써도 저장본은 그대로). SQL 설치 전이면 null → 예전 방식 */
+  const dMem = {}; let dOff = false;
+  async function delta(kind, arg, asc, by = "created_at"){
+    if(dOff) return null;
+    const key = kind === "orders" || kind === "cancels" ? kind : kind + ":" + (arg || "");
+    const mem = dMem[key] || (dMem[key] = new Map());
+    const known = {}; mem.forEach((v, i) => { known[i] = v.h; });
+    const r = await sb.rpc("admin_delta", { p_kind: kind, p_arg: arg == null ? null : String(arg), p_known: known });
+    if(r.error){ if(/PGRST202|42883/.test(r.error.code || "")){ dOff = true; return null; } throw r.error; }
+    (r.data.g || []).forEach(i => mem.delete(i));
+    (r.data.c || []).forEach(x => mem.set(x.i, { h: x.h, s: JSON.stringify(x.r) }));
+    const t = v => Date.parse(v[by]) || 0;
+    return [...mem.values()].map(v => JSON.parse(v.s)).sort((a, b) => asc ? t(a) - t(b) : t(b) - t(a));
+  }
   return {
     demo: false,
     /* ---- 손님 ---- */
@@ -785,10 +800,12 @@ function makeSupabaseApi(){
       return false;
     },
     async listOrders(sinceISO){
+      const d = await delta("orders", sinceISO); if(d) return d;
       return unwrap(await sb.from("orders").select("*").gte("created_at", sinceISO).order("created_at", { ascending:false }).limit(300));
     },
     /* 하루치 주문 (영업일 기준 오전 8:00 ~ 다음날 7:59 — 주문마다 저장된 영업일 order_date 로 찾음) */
     async listOrdersByDay(day){
+      const d = await delta("orders_day", day); if(d) return d;
       return unwrap(await sb.from("orders").select("*").eq("order_date", day).order("created_at", { ascending:false }).limit(1000));
     },
     async updateOrder(id, patch){
@@ -810,7 +827,8 @@ function makeSupabaseApi(){
     async dkPriceHistory(){ return unwrap(await sb.from("orders").select("items").eq("source", "external").eq("channel", "DK").gte("created_at", new Date(Date.now() - 90 * 864e5).toISOString()).order("created_at", { ascending: false }).limit(300)) || []; },
     onDkInbox(cb){ sb.channel("dk_inbox").on("postgres_changes", { event:"INSERT", schema:"public", table:"dk_inbox" }, p => cb(p)).subscribe(); },
     /* 🧾 주문 취소 요청 (51단계) */
-    async cancelReqList(days){ const since = new Date(Date.now() - (days || 2) * 864e5).toISOString();
+    async cancelReqList(days){ const d = (days || 2) === 2 ? await delta("cancels", "2") : null; if(d) return d;
+      const since = new Date(Date.now() - (days || 2) * 864e5).toISOString();
       return unwrap(await sb.from("cancel_requests").select("*").or(`created_at.gte.${since},status.eq.pending,and(status.eq.rejected,followup.is.null)`).order("created_at", { ascending:false }).limit(200)) || []; },
     async cancelReqAdd(row){ return unwrap(await sb.from("cancel_requests").insert(row).select().single()); },
     async cancelReqDecide(id, pin, approve, note){ return unwrap(await sb.rpc("admin_cancel_decide", { p_id: id, p_pin: String(pin || ""), p_approve: !!approve, p_note: note || null })); },
@@ -821,9 +839,10 @@ function makeSupabaseApi(){
       unwrap(await sb.from("print_jobs").insert({ order_id: order && order.id && /^[0-9a-f-]{36}$/i.test(order.id) ? order.id : null, label: label || null, payload: order, copies: copies ?? "auto" }));
     },
     async printJobsPending(){
+      const d = await delta("prints_wait", null, true); if(d) return d;
       return unwrap(await sb.from("print_jobs").select("*").is("printed_at", null).gte("created_at", new Date(Date.now() - 6 * 3600e3).toISOString()).order("created_at").limit(30)) || [];
     },
-    async printJobsRecent(){ return unwrap(await sb.from("print_jobs").select("id,label,created_at,printed_at,error,tries,payload,copies").order("created_at", { ascending:false }).limit(15)) || []; },
+    async printJobsRecent(){ const d = await delta("prints"); if(d) return d; return unwrap(await sb.from("print_jobs").select("id,label,created_at,printed_at,error,tries,payload,copies").order("created_at", { ascending:false }).limit(15)) || []; },
     async printJobDone(id, error, tries){
       unwrap(await sb.from("print_jobs").update(error ? { error: String(error).slice(0, 300), tries: (tries || 0) + 1 } : { printed_at: new Date().toISOString(), error: null }).eq("id", id));
     },
@@ -895,6 +914,8 @@ function makeSupabaseApi(){
     },
     /* ---- 관리자: 회원/쿠폰 ---- */
     async getSettings(){ return unwrap(await sb.from("shop_settings").select("*").eq("id", 1).single()); },
+    /* 영업 중/종료만 가볍게 (1분마다 확인용 — 설정 전체 10KB를 매번 받지 않게, 12/15) */
+    async getStoreState(){ return unwrap(await sb.from("shop_settings").select("store_open,store_closed_msg").eq("id", 1).single()); },
     async saveSettings(patch){ unwrap(await sb.from("shop_settings").update({ ...patch, updated_at: new Date().toISOString() }).eq("id", 1)); },
     /* 영업 중 / 영업 종료 (36단계 SQL) */
     async setStoreOpen(on){ unwrap(await sb.rpc("admin_set_store_open", { p_open: !!on })); },
@@ -916,7 +937,7 @@ function makeSupabaseApi(){
       sb.channel("reviews_admin").on("postgres_changes", { event:"*", schema:"public", table:"reviews" }, () => cb()).subscribe();
     },
     /* ---- 관리자: 채팅 · 번역 · 생일 · 라라무브 ---- */
-    async listThreads(){ return unwrap(await sb.from("chat_threads").select("*, orders(order_no,status)").order("last_at", { ascending:false }).limit(100)); },
+    async listThreads(){ const d = await delta("threads", null, false, "last_at"); if(d) return d; return unwrap(await sb.from("chat_threads").select("*, orders(order_no,status)").order("last_at", { ascending:false }).limit(100)); },
     async threadMessages(tid){ return unwrap(await sb.from("chat_messages").select("*").eq("thread_id", tid).order("id", { ascending:true }).limit(500)); },
     async adminChatSend(tid, body){ unwrap(await sb.rpc("admin_chat_send", { p_thread: tid, p_body: body })); },
     async adminBotPost(orderId, ko, en){ unwrap(await sb.rpc("admin_bot_post", { p_order: orderId, p_ko: ko, p_en: en })); },
@@ -1395,6 +1416,7 @@ function makeDemoApi(){
     async myOrders(){ const id = me(); return id ? all().filter(o => o.user_id === id).sort((a,b) => b.created_at.localeCompare(a.created_at)).slice(0, 30) : []; },
     /* ---- 관리자: 회원/쿠폰 (데모) ---- */
     async getSettings(){ return ST(); },
+    async getStoreState(){ return ST(); },
     async saveSettings(patch){ ls.set("paltong_demo_settings", Object.assign(ST(), patch)); fire("settings"); ping("settings"); },
     async setStoreOpen(on){ ls.set("paltong_demo_settings", Object.assign(ST(), { store_open: !!on, store_status_at: new Date().toISOString() })); fire("settings"); ping("settings"); },
     onSettings(cb){ listeners.settings.push(cb); },

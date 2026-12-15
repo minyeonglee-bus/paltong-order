@@ -100,7 +100,7 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="config.js"></script>
 <script src="menu.js"></script>
-<script src="common.js"></script>
+<script src="common.js?v=20261215a"></script>
 <script src="qrcode.js"></script>
 <script src="printer.js?v=20261120"></script>
 <script>
@@ -226,6 +226,13 @@ function alertNew(jobs){
   }
   seen = new Set(ids);
 }
+/* 최근 인쇄 목록은 대기 목록이 바뀌었을 때만 (그 외엔 1분에 한 번) 다시 받음 — 전송량 절약 12/15 */
+let jobsSig = null, jobsAt = 0;
+function jobsIfNew(force){
+  const sig = (seen ? [...seen] : []).join() + "|" + lastOk + "|" + lastErr;
+  if(!force && sig === jobsSig && Date.now() - jobsAt < 60000) return;
+  jobsSig = sig; jobsAt = Date.now(); paintJobs();
+}
 async function pump(force){
   if(busy) return; busy = true;
   try{
@@ -245,7 +252,7 @@ async function pump(force){
       }
     }
   }catch(e){ lastErr = PT.errMsg(e); }
-  finally{ busy = false; paintState(); paintJobs(); }
+  finally{ busy = false; paintState(); jobsIfNew(force); }
 }
 $("noteBtn").onclick = () => PTPrinter.openNoteEditor({ en: lang === "en",
   loadOrders: day => api.listOrdersByDay(day),
@@ -284,7 +291,7 @@ function start(){
   api.printJobsCleanup && api.printJobsCleanup().catch(() => {});
   try{ api.onPrintJobs(() => pump()); }catch(e){}
   setInterval(ping, 30000);
-  setInterval(() => pump(), 8000);                 // 실시간 알림을 놓쳐도 8초마다 확인
+  setInterval(() => pump(), 12000);                // 실시간 알림을 놓쳐도 12초마다 확인
   setInterval(paintState, 30000);
 }
 $("guide").addEventListener("toggle", () => { if(!$("guide").open) ls.set("paltong_station_setup_done", true); });
