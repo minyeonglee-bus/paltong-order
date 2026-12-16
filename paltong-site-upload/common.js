@@ -1019,6 +1019,7 @@ function makeSupabaseApi(){
     async updateRider(uid, p){ unwrap(await sb.rpc("admin_update_rider", { p_user: uid, p_name: p.name ?? null, p_phone: p.phone ?? null, p_active: p.active ?? null })); },
     async riderPassword(uid, pw){ unwrap(await sb.rpc("admin_rider_password", { p_user: uid, p_pw: pw })); },
     async createExternalOrder(p){ return unwrap(await sb.rpc("admin_create_external_order", { p, p_base: location.origin })); },
+    async setStaffDelivery(orderId){ return unwrap(await sb.rpc("admin_set_staff_delivery", { p_order: orderId, p_base: location.origin })); },   // 🧑‍🍳 직원이 직접 배달 (12/17)
     async assignRider(orderId, riderId){ return unwrap(await sb.rpc("admin_assign_rider", { p_order: orderId, p_rider: riderId || null, p_base: location.origin })); },
     async riderTrail(orderId){ return unwrap(await sb.from("rider_track").select("lat,lng").eq("order_id", orderId).order("id", { ascending:false }).limit(300)).reverse(); },
     onRidersChange(cb){
@@ -1539,7 +1540,7 @@ function makeDemoApi(){
 const api = DEMO ? makeDemoApi() : makeSupabaseApi();
 if(DEMO){   // 데모 모드에서는 기사 기능 없음 (실제 Supabase 연결 필요)
   const no = async () => { throw new Error(T("데모 모드에서는 기사 기능을 쓸 수 없어요 (Supabase 연결 필요)", "Riders need a real Supabase connection")); };
-  Object.assign(api, { listRiders: async () => [], createExternalOrder: no, addRider: no, updateRider: no, riderPassword: no, assignRider: no, riderTrail: async () => [], onRidersChange(){},
+  Object.assign(api, { listRiders: async () => [], createExternalOrder: no, addRider: no, updateRider: no, riderPassword: no, assignRider: no, setStaffDelivery: no, riderTrail: async () => [], onRidersChange(){},
     createDineOrder: no, dinePay: no, orderCredit: no, creditCollect: no, listCredits: async () => [], cashbookPush: no, deleteExternal: no,
     riderDetail: no, saveErrand: no, errandStatus: no, deleteErrand: no, errandTrail: async () => [], onRiderDetailChange(){} });
 }
