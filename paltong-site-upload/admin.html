@@ -336,7 +336,7 @@ function creditCollectModal(o){
       const rec = rv.read(); if(!rec) return false;
       const payAs = rec.split ? Object.entries(rec.split).sort((a, b) => b[1] - a[1])[0][0] : rec.method;
       const stf = await staffPick(L(`${o.credit_name || ""} 외상 ${peso(o.total)} 받는 직원`, `Who is collecting ${peso(o.total)} from ${o.credit_name || ""}?`)); if(!stf) return false;
-      try{ const n = await api.creditCollect(o.id, { ...recvPatch(o, rec, 0), payment: payAs, ...(payAs === "cash" ? {} : { paid_total: o.total }), ...(stf.name ? { received_by: stf.name } : {}) });
+      try{ const n = await api.creditCollect(o.id, { ...recvPatch(o, rec, 0), payment: payAs, ...(payAs === "cash" ? {} : { paid_total: rec.due }), ...(stf.name ? { received_by: stf.name } : {}) });
         Object.assign(o, n); toast(L(`💰 ${PT.orderCode(o)} 외상 받음 · ${peso(o.total)}`, `💰 ${PT.orderCode(o)} credit paid · ${peso(o.total)}`) + (rec.change ? L(` · 거스름돈 ${peso(rec.change)}`, ` · change ${peso(rec.change)}`) : ""), 5000); }
       catch(e){ toast(PT.errMsg(e), 5000); if(!/credit_already_paid/.test(String(e.message || e))) return false; }
       await creditRefresh();
@@ -756,6 +756,7 @@ function recvBoxHTML(due, opts){
       <div class="field" style="margin:0"><label>💳 <span id="rvWay"></span> ${L("받은 금액 (입금 내역에서 확인한 금액) — 꼭 입력", "Amount received (check the transfer) — required")}</label>
         <input id="rvGot" type="number" min="0" inputmode="numeric" placeholder="${due}" style="font-size:22px;font-weight:800"></div>
       <div class="chips" style="margin:8px 0 0"><button type="button" class="chip" id="rvSame" style="padding:9px 12px;font-size:14px">${L("받을 금액과 같아요", "Same as due")} ${peso(due)}</button></div></div>
+    <div id="rvTip" class="calc-box" style="margin:0 0 12px;border:2px solid #0f766e;background:#ecfdf5" hidden></div>
     <div id="rvDiff" class="calc-box" style="margin:0 0 12px;border:2px solid var(--red)" hidden>
       <div class="sum-row total" style="color:var(--red-deep);margin:0 0 8px"><span id="rvDiffLbl"></span><b id="rvDiffAmt"></b></div>
       <div class="field"><label>❓ ${L("왜 금액이 다른가요? (꼭 입력)", "Why is the amount different? (required)")}</label>
@@ -768,8 +769,10 @@ function bindRecv(ov, due, getMethod){
   const q = x => ov.querySelector(x), cashIn = q("#cashGot"), onIn = q("#rvGot");
   const spIns = [...ov.querySelectorAll("[data-sp]")];
   const spVals = () => { const o = {}; spIns.forEach(i => { const v = i.value === "" ? 0 : Math.round(+i.value); if(v > 0) o[i.dataset.sp] = v; }); return o; };
+  // 💝 손님이 더 준 돈을 팁으로 (사장님 12/18) — 팁만큼 받을 금액이 늘어서 '더 받음' 사유가 필요 없고, 저장할 때 orders.tip 에 더해져 합계·캐시북에 들어가요
+  let tipAdd = 0; const D = () => due + tipAdd;
   const calc = () => {
-    const m = getMethod();
+    const m = getMethod(), due = D();
     if(m === "split"){
       if(spIns.some(i => i.value !== "" && (isNaN(+i.value) || +i.value < 0))) return null;
       const parts = spVals(), keys = Object.keys(parts); if(!keys.length) return null;
@@ -781,21 +784,31 @@ function bindRecv(ov, due, getMethod){
     const v = Math.round(+onIn.value); if(isNaN(v) || v < 0) return null;
     return { got: v, kept: v, diff: v - due, change: 0 };
   };
+  const paintTip = c => {
+    const box = q("#rvTip"), extra = c ? c.got - D() : 0, cash = getMethod() === "cash";
+    box.hidden = !(extra > 0 || tipAdd > 0); if(box.hidden) return;
+    box.innerHTML = (tipAdd > 0 ? `<div class="sum-row total" style="color:#0f766e;margin:0 0 6px"><span>💝 ${L("팁 포함", "Tip included")} +${peso(tipAdd)}</span><b>${L("받을 금액", "Due")} ${peso(D())}</b></div>` : "")
+      + `<div class="chips" style="margin:0">${extra > 0 ? `<button type="button" class="chip" data-tipadd style="padding:9px 12px;font-size:14px;background:#0f766e;color:#fff;border-color:#0f766e">💝 ${cash ? L(`거스름돈 ${peso(extra)} 팁으로 받기`, `Keep change ${peso(extra)} as tip`) : L(`더 받은 ${peso(extra)} 팁으로 받기`, `Add ${peso(extra)} as tip`)}</button>` : ""}${tipAdd > 0 ? `<button type="button" class="chip" data-tipclr style="padding:9px 12px;font-size:14px">✕ ${L("팁 빼기", "Remove tip")}</button>` : ""}</div>`;
+    const a = box.querySelector("[data-tipadd]"); if(a) a.onclick = () => { tipAdd += extra; paint(); };
+    const x = box.querySelector("[data-tipclr]"); if(x) x.onclick = () => { tipAdd = 0; paint(); };
+    if(cash && tipAdd > 0 && c){ const out = q("#cashChg"); out.innerHTML = `<span>${L("거스름돈", "Change")}</span><b style="font-size:28px;color:inherit">${peso(c.change)}</b>`; out.style.color = "var(--green)"; }
+  };
   const paint = () => {
-    const m = getMethod(), sp = m === "split"; q("#rvCash").hidden = sp || m !== "cash"; q("#rvOnline").hidden = sp || m === "cash"; q("#rvWay").textContent = PAY_NAME(m);
+    const m = getMethod(), sp = m === "split", due = D(); q("#rvCash").hidden = sp || m !== "cash"; q("#rvOnline").hidden = sp || m === "cash"; q("#rvWay").textContent = PAY_NAME(m);
     if(q("#rvSplit")){ q("#rvSplit").hidden = !sp;
       const sum = Object.values(spVals()).reduce((a, v) => a + v, 0), rest = due - sum;
       q("#rvSplitSum").innerHTML = `<span>${L("합계", "Total")} ${peso(sum)}</span><b style="color:${rest === 0 ? "var(--green)" : "var(--red-deep)"}">${rest === 0 ? "✓ " + L("딱 맞음", "exact") : rest > 0 ? L("남은 금액 ", "Left ") + peso(rest) : L("초과 ", "Over ") + peso(-rest)}</b>`; }
     const c = calc(), d = c ? c.diff : 0; q("#rvDiff").hidden = !d;
     if(d){ q("#rvDiffLbl").textContent = d < 0 ? L("⚠️ 덜 받음", "⚠️ Short") : L("⚠️ 더 받음", "⚠️ Over"); q("#rvDiffAmt").textContent = (d < 0 ? "−" : "+") + peso(Math.abs(d)); }
+    paintTip(c);
   };
   cashIn.addEventListener("input", paint); onIn.addEventListener("input", paint);
   spIns.forEach(i => i.addEventListener("input", paint));
   ov.querySelectorAll("[data-sprest]").forEach(b => b.onclick = () => {
     const k = b.dataset.sprest, other = spIns.filter(i => i.dataset.sp !== k).reduce((a, i) => a + (Math.round(+i.value) || 0), 0);
-    ov.querySelector(`[data-sp="${k}"]`).value = Math.max(0, due - other); paint(); });
+    ov.querySelector(`[data-sp="${k}"]`).value = Math.max(0, D() - other); paint(); });
   ov.querySelectorAll("[data-cq]").forEach(b => b.addEventListener("click", paint));
-  q("#rvSame").onclick = () => { onIn.value = due; paint(); };
+  q("#rvSame").onclick = () => { onIn.value = D(); paint(); };
   paint();
   return {
     paint,
@@ -810,7 +823,7 @@ function bindRecv(ov, due, getMethod){
       const reason = q("#rvReason").value.trim(), unrep = q("#rvUnrep").value.trim();
       if(c.diff && reason.length < 2){ toast(L("금액이 달라요 — 왜 다른지 적어주세요", "Amount differs — explain why"), 3500); q("#rvReason").focus(); return null; }
       if(c.diff && unrep.length < 2){ toast(L("왜 미리 안내하지 않았는지 적어주세요", "Explain why it wasn't reported"), 3500); q("#rvUnrep").focus(); return null; }
-      return { ...c, method: m, due, reason: c.diff ? reason : null, unreported: c.diff ? unrep : null };
+      return { ...c, method: m, due: D(), tip: tipAdd, reason: c.diff ? reason : null, unreported: c.diff ? unrep : null };
     }
   };
 }
@@ -871,6 +884,7 @@ function recvPatch(o, r, base){
   const patch = { received_amount: (base || 0) + r.kept, received_method: r.method, received_at: new Date().toISOString() };
   if(r.split) patch.split_pay = r.split;   // 나눠내기 → 캐시북에 결제수단마다 1줄
   if(r.from4) patch.pay_from4 = r.from4;   // 🛡 보낸 계좌 끝 4자리 (11/24)
+  if(r.tip > 0) patch.tip = (o.tip || 0) + r.tip;   // 💝 더 받은 돈 = 팁 → 서버가 합계(total)에 더함 → 캐시북 매출에도 포함 (12/18)
   if(r.diff){ patch.received_diff = (o.received_diff || 0) + r.diff; patch.received_reason = [o.received_reason, r.reason].filter(Boolean).join(" / "); patch.received_unreported = [o.received_unreported, r.unreported].filter(Boolean).join(" / "); }
   else if(o.received_diff == null) patch.received_diff = 0;
   return patch;
