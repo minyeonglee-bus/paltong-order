@@ -286,7 +286,7 @@ function unmetRequirement(){
 function renderMenu(){
   tabsEl.innerHTML = ""; rootEl.innerHTML = addrBarHtml();
   { const ab = rootEl.querySelector("[data-addrbar]"); if(ab) ab.onclick = openAddrGate; }
-  const closed = isClosed(); paintClosed(closed);
+  const closed = isClosed(); paintClosed(closed); paintBye26();
   /* 품절 메뉴는 원래 카테고리에서 빼서 맨 아래 '품절' 카테고리에 모음 · 메뉴가 전부 품절인 카테고리는 탭까지 숨김 */
   let vi = 0;
   const outItems = MENU.flatMap(c => c.items.filter(it => soldOut[it.id]));
@@ -337,6 +337,52 @@ function renderMenu(){
   rootEl.querySelectorAll("section").forEach(s => io.observe(s));
 }
 
+/* 🎆 Good bye 2026 (사장님 12/18, 12/19 수정): 12/31 하루 (마닐라), 쿠폰 코드 BYE2026 을 쓴 웹 주문만, 배달비 빼고 음식 ₱1,000 이상.
+   배달 = 5% 할인 또는 계란찜 서비스 (손님이 고름) · 픽업 = 15% 할인 · 할인은 최대 ₱500 · 다른 쿠폰과 같이 못 씀.
+   실제 할인·서비스 줄은 DB 트리거 orders_promo_bye2026 이 붙임 (sql/promo_bye2026.sql). 여기는 안내·선택·예상 금액만.
+   계란찜을 고르면 items 에 promo:'bye26egg' 줄을 같이 보냄 (₱0).
+   12/31 시간 규칙 (DB orders_bye2026_guard 와 같음): 아침 8시~오후 3시 주문 안 받음 · 오후 5시 전에는 5시 이후 예약만. */
+const BYE26 = { start: Date.parse("2026-12-31T00:00:00+08:00"), end: Date.parse("2027-01-01T00:00:00+08:00"), min: 1000, max: 500 };
+const bye26On = () => { const t = Date.now(); return t >= BYE26.start && t < BYE26.end; };
+const bye26EggOk = () => !soldOut.gyeranjjim;
+const bye26Egg = () => !isPickup() && cust.bye26 === "egg" && bye26EggOk();
+/* 12/31 시간 규칙 */
+const T1231 = h => Date.parse(`2026-12-31T${String(h).padStart(2, "0")}:00:00+08:00`);
+const bye26Before3 = () => { const t = Date.now(); return t >= T1231(8) && t < T1231(15); };
+const bye26Before5 = () => { const t = Date.now(); return t >= T1231(8) && t < T1231(17); };
+const bye26SchedBad = iso => { const t = iso ? Date.parse(iso) : NaN; return !isNaN(t) && t >= T1231(8) && t < T1231(17); };
+function bye26TimeNote(){
+  if(!bye26Before5() && !(cust.sched && bye26SchedBad(schedISO()))) return "";
+  return `<div class="notice" style="margin-bottom:12px;border-color:var(--red-deep)">⏰ ${L("12/31은 오후 3시부터 주문, 배달·픽업은 오후 5시부터예요. 5시 전에는 '시간 예약'으로 5시 이후 시간을 골라주세요.","Dec 31: orders open at 3:00 PM, delivery & pickup start at 5:00 PM. Before 5 PM, please schedule for 5:00 PM or later.")}</div>`;
+}
+/* 예상 할인 (DB 와 같은 계산: 음식 × 5% 또는 15%, 최대 ₱500) — BYE2026 쿠폰을 골랐을 때만 */
+function bye26Disc(sub, disc, bye){
+  if(!bye || !bye26On() || sub < BYE26.min || bye26Egg()) return 0;
+  return Math.min(BYE26.max, Math.floor(Math.max(0, sub - (disc || 0)) * (isPickup() ? 15 : 5) / 100));
+}
+function bye26Box(sub, bye){
+  if(!bye26On()) return "";
+  if(!bye) return `<p class="hint" style="color:var(--red-deep);margin:6px 0">🎆 ${acct ? L("Good bye 2026 쿠폰 코드 BYE2026 을 위 쿠폰 칸에 입력하고 고르면 할인 또는 계란찜 서비스를 받아요 (다른 쿠폰과 같이 사용 불가)","Enter coupon code BYE2026 above and select it for the Good bye 2026 gift (can't combine with other coupons)") : L("위 쿠폰 코드 칸에 BYE2026 을 넣으면 Good bye 2026 할인 또는 계란찜 서비스를 받아요 (다른 쿠폰과 같이 사용 불가)","Enter BYE2026 in the coupon code box above for the Good bye 2026 gift (can't combine with other coupons)")}</p>`;
+  if(sub < BYE26.min) return `<p class="hint" style="color:var(--red-deep);margin:6px 0">🎆 ${L(`Good bye 2026! ${peso(BYE26.min - sub)} 더 담으면 ${isPickup() ? "15% 할인" : "5% 할인 또는 계란찜 서비스"} (배달비 제외 ₱1,000 이상)`, `Good bye 2026! Add ${peso(BYE26.min - sub)} more for ${isPickup() ? "15% off" : "5% off or free Gyeran Jjim"} (₱1,000+ excl. delivery fee)`)}</p>`;
+  if(isPickup()) return `<p class="hint" style="color:var(--green);font-weight:700;margin:6px 0">🎆 ${L("Good bye 2026 · 픽업 15% 할인 자동 적용 (최대 ₱500)","Good bye 2026 · Pickup 15% off applied (max ₱500)")}</p>`;
+  const egg = bye26Egg();
+  return `<div style="margin:8px 0"><p class="hint" style="color:var(--red-deep);font-weight:700;margin:0 0 6px">🎆 ${L("Good bye 2026 · 배달 혜택을 골라주세요","Good bye 2026 · Choose your delivery gift")}</p>
+    <div class="seg" style="margin:0">
+      <button type="button" data-bye="pct" class="${egg ? "" : "sel"}">${L("5% 할인","5% off")}<br><small>${L("최대 ₱500","max ₱500")}</small></button>
+      <button type="button" data-bye="egg" class="${egg ? "sel" : ""}" ${bye26EggOk() ? "" : "disabled"}>🥚 ${L("계란찜 서비스","Free Gyeran Jjim")}<br><small>${bye26EggOk() ? L("₱220 상당","worth ₱220") : L("품절","Sold out")}</small></button>
+    </div></div>`;
+}
+function bye26Note(){   // 장바구니 안내
+  if(!bye26On()) return "";
+  return `<p class="hint" style="color:var(--red-deep);margin:6px 0">🎆 ${L("오늘만 Good bye 2026! 쿠폰 코드 BYE2026 · 배달비 제외 ₱1,000 이상: 배달 5% 할인 또는 계란찜 서비스 · 픽업 15% 할인 (최대 ₱500)","Today only, Good bye 2026! Code BYE2026 · ₱1,000+ (excl. delivery fee): delivery 5% off or free Gyeran Jjim · pickup 15% off (max ₱500)")}</p>`;
+}
+function paintBye26(){
+  let b = document.getElementById("bye26Banner");
+  if(!b){ b = document.createElement("div"); b.id = "bye26Banner"; b.className = "closed-banner"; b.style.cssText = "background:#14296B"; tabsEl.parentNode.insertBefore(b, tabsEl); }
+  b.hidden = !bye26On();
+  if(b.hidden) return;
+  b.innerHTML = `<b>🎆 ${L("Good bye 2026 · 12/31 오늘 하루만!", "Good bye 2026 · Dec 31 only!")}</b><small>${L("쿠폰 코드 BYE2026 · 배달비 제외 ₱1,000 이상", "Coupon code BYE2026 · ₱1,000+ (excl. delivery fee)")}<br>${L("🛵 배달: 5% 할인 또는 계란찜 서비스 (선택) · 🏃 픽업: 15% 할인 · 최대 ₱500 · 다른 쿠폰과 같이 사용 불가", "🛵 Delivery: 5% off or free Gyeran Jjim (your choice) · 🏃 Pickup: 15% off · max ₱500 · can't combine with other coupons")}<br>${L("⏰ 주문은 오후 3시부터, 배달·픽업은 오후 5시부터 (예약 주문 가능)", "⏰ Orders from 3:00 PM, delivery & pickup from 5:00 PM (scheduled orders OK)")}</small>`;
+}
 function paintClosed(closed){
   let b = document.getElementById("closedBanner");
   if(!b){ b = document.createElement("div"); b.id = "closedBanner"; b.className = "closed-banner"; tabsEl.parentNode.insertBefore(b, tabsEl); }
@@ -565,7 +611,7 @@ function openCart(){
             </div>
             <div class="cart-line-qty"><button data-dec="${i}">−</button><span>${l.qty}</span><button data-inc="${i}">+</button></div>
           </div>`).join('')}
-        ${promoNote()}
+        ${promoNote()}${addMode ? "" : bye26Note()}
         <div class="sum-row total"><span>${L("메뉴 합계","Subtotal")}</span><b>${peso(cartTotal())}</b></div>
         ${addMode ? `<p class="hint">${L(`진행 중인 주문에 추가되고, 최종 금액이 자동으로 바뀌어요. 배달비는 그대로예요.`, `These items are added to your current order and the total updates automatically. Same delivery fee.`)}</p>
           <button class="primary-btn" id="goAdd">${L("추가 결제하기","Pay for added items")}</button>
@@ -632,8 +678,9 @@ function openCheckout(){
     if(!PT.couponStackOk(chosen, st, sub)){ chosen = PT.bestCoupons(chosen, sub, st); }
     if(acct) couponIds = chosen.map(c => c.id);
     else chosen = guestCode && PT.couponUsable(guestCode, sub) ? [guestCode] : [];
-    const gcWhy = !acct && guestCode && !chosen.length ? (sub < (guestCode.min_order || 0) ? T(`${peso(guestCode.min_order)} 이상 주문 시 사용 가능`, `Min. order ${peso(guestCode.min_order)}`) : T("쿠폰 금액이 주문 금액보다 커요","Coupon exceeds the order")) : "";
+    const gcWhy = !acct && guestCode && !chosen.length ? (PT.isBye26(guestCode) && !PT.bye26Today() ? T("12/31 당일에만 사용 가능","Dec 31 only") : sub < (guestCode.min_order || 0) ? T(`${peso(guestCode.min_order)} 이상 주문 시 사용 가능`, `Min. order ${peso(guestCode.min_order)}`) : T("쿠폰 금액이 주문 금액보다 커요","Coupon exceeds the order")) : "";
     const disc = PT.couponsDiscount(chosen, sub);
+    const bye = chosen.some(PT.isBye26);
     const multi = (st.coupon_stack || []).length > 0;
     const welcome = shopSettings && shopSettings.welcome_enabled && shopSettings.welcome_amount > 0 ? shopSettings.welcome_amount : 0;
     s.el.innerHTML = `
@@ -676,6 +723,7 @@ function openCheckout(){
         <button type="button" data-ot="delivery" class="${isPickup() ? "" : "sel"}">🛵 ${L("배달","Delivery")}</button>
         <button type="button" data-ot="pickup" class="${isPickup() ? "sel" : ""}">🏃 ${L("픽업","Pickup")}</button>
       </div>
+      ${bye26TimeNote()}
       ${isPickup() ? `<div class="notice" style="margin-bottom:12px">📍 ${L("픽업 장소","Pickup at")}: <b>${esc(storeAddr())}</b> <a href="${storeMap()}" target="_blank" rel="noopener">${L("지도","Map")}</a><br><small>${L("이름과 연락처만 적어주세요. 준비되면 이 화면과 채팅으로 알려드려요.","Just your name and number — we will tell you when it is ready.")}</small></div>` : ""}
       <div class="field"><label for="fName">${L("이름 (영문)","Name (English)")} *</label><input id="fName" autocomplete="name" maxlength="80" placeholder="e.g. Juan Dela Cruz"></div>
       <div class="field"><label for="fPhone">${L("연락처","Contact number")} *</label><input id="fPhone" type="tel" autocomplete="tel"></div>
@@ -702,6 +750,7 @@ function openCheckout(){
         <p class="hint" id="schedHint" style="margin:6px 0 0" ${cust.sched ? "" : "hidden"}>${isPickup() ? L("찾으러 오실 시간을 골라주세요 (지금부터 15분 뒤 ~ 7일 안).","Choose when you'll pick it up (15 min to 7 days from now).") : L("받고 싶은 시간을 골라주세요 (지금부터 15분 뒤 ~ 7일 안). 가게에서 시간에 맞춰 준비해요.","Choose when you want it delivered (15 min to 7 days from now).")}</p></div>
       <div class="card">
         ${orderLines().map(l => `<div class="sum-row"><span>${l.promo ? "🍶 " : ""}${PT.lineName(l,"html")}${l.opts && l.opts.length ? ` <span class="en">(${esc(optLine(l))})</span>` : ''} ×${l.qty}</span><span>${l.promo ? `<s class="hint">${peso(l.promoOrig*l.qty)}</s> ` : ""}${peso(l.unitPrice*l.qty)}</span></div>`).join('')}
+        ${bye26Box(sub, bye)}
         <div id="sumBox"></div>
       </div>
       <button class="primary-btn" id="placeBtn">${L("주문 요청하기","Place order")}</button>
@@ -730,7 +779,8 @@ function openCheckout(){
       cust.sched = b.dataset.when === "later";
       s.el.querySelectorAll("[data-when]").forEach(x => x.classList.toggle("sel", x === b));
       $("#schedRow").hidden = $("#schedHint").hidden = !cust.sched;
-      if(cust.sched && !$("#fTime").value){ const t = new Date(Math.ceil((Date.now() + 60*60e3) / 9e5) * 9e5);   // 1시간 뒤, 15분 단위
+      if(cust.sched && !$("#fTime").value){ let t = new Date(Math.ceil((Date.now() + 60*60e3) / 9e5) * 9e5);   // 1시간 뒤, 15분 단위
+        if(bye26SchedBad(t.toISOString())) t = new Date(T1231(17));   // 12/31: 받는 시간은 오후 5시부터
         $("#fDay").value = t.toLocaleDateString("en-CA", { timeZone:"Asia/Manila" });
         $("#fTime").value = t.toLocaleTimeString("en-GB", { timeZone:"Asia/Manila", hour:"2-digit", minute:"2-digit", hour12:false }); }
       sync();
@@ -738,6 +788,7 @@ function openCheckout(){
     /* 합계 · 배달비 (입력칸을 건드리지 않고 이 부분만 다시 그림) */
     function paintSum(){
       const box = $("#sumBox"); if(!box) return;
+      const bdisc = bye26Disc(sub, disc, bye);
       const zone = !isPickup() && quote && quote.ok && quote.source === "zone";
       const fee = isPickup() ? 0 : quote && quote.ok ? (zone ? PT.zoneFee({ fee: quote.fee, free_over: quote.free_over }, sub) : quote.fee) : null;
       const feeTxt = isPickup() ? `<b>${L("픽업 — 없음","Pickup — none")}</b>` : quote === "loading" ? `<span class="hint">${L("계산 중…","Calculating…")}</span>`
@@ -753,8 +804,10 @@ function openCheckout(){
         <div class="sum-row"><span>${L("메뉴 합계","Subtotal")}</span><span>${peso(sub)}</span></div>
         ${disc ? `<div class="sum-row" style="color:var(--green);font-weight:700"><span>🎟 ${L("쿠폰 할인","Coupon")}${chosen.length > 1 ? ` ×${chosen.length}` : ""}</span><span>-${peso(disc)}</span></div>` : ""}
         ${chosen.filter(c => c.discount_type === "item").map(c => `<div class="sum-row" style="color:var(--green);font-weight:700"><span>🎁 ${esc(T(`${c.item_name} 무료 (쿠폰)`, `Free ${c.item_en || c.item_name} (coupon)`))}</span><span><s style="opacity:.6;font-weight:400">${peso(c.item_price || c.amount)}</s> ₱0</span></div>`).join("")}
+        ${bdisc ? `<div class="sum-row" style="color:var(--green);font-weight:700"><span>🎆 Good bye 2026 ${isPickup() ? "15%" : "5%"}</span><span>-${peso(bdisc)}</span></div>` : ""}
+        ${bye && bye26Egg() && bye26On() && sub >= BYE26.min ? `<div class="sum-row" style="color:var(--green);font-weight:700"><span>🥚 ${L("계란찜 서비스","Free Gyeran Jjim")}</span><span>${L("무료","FREE")}</span></div>` : ""}
         <div class="sum-row"><span>${L("배달비","Delivery fee")}</span><span>${feeTxt}</span></div>${freeTip}
-        <div class="sum-row total"><span>${fee != null ? L("최종 결제 금액","Total") : L("음식 금액","Food total")}</span><b>${peso(sub - disc + (fee || 0))}</b></div>`;
+        <div class="sum-row total"><span>${fee != null ? L("최종 결제 금액","Total") : L("음식 금액","Food total")}</span><b>${peso(sub - disc - bdisc + (fee || 0))}</b></div>`;
       const h = $("#placeHint"); if(h) h.innerHTML = fee != null
         ? L("가게에서 주문을 수락하고 조리를 시작하면 입금 안내가 나와요.","Once the store accepts and starts cooking, payment details appear here.")
         : L("핀이 없는 주소는 가게에서 배달비를 확인한 뒤 이 화면에 최종 금액이 표시됩니다.","Without a map pin, the store confirms the delivery fee and your total appears here.");
@@ -770,6 +823,7 @@ function openCheckout(){
       s.el.querySelectorAll("[data-pay]").forEach(x => x.classList.toggle("sel", x === b)); payHint();
     });
     s.el.querySelectorAll("[data-ot]").forEach(b => b.onclick = () => { sync(); cust.otype = b.dataset.ot; jtvSync(cust.lat, cust.lng); render(); });
+    s.el.querySelectorAll("[data-bye]").forEach(b => b.onclick = () => { sync(); cust.bye26 = b.dataset.bye; saveCust(); render(); });
     const cb = $("#ckCodeBtn");
     if(cb) cb.onclick = async () => {
       const v = $("#ckCode").value.trim(); if(!v || codeBusy) return; codeBusy = true; cb.disabled = true; sync();
@@ -846,6 +900,13 @@ function openCheckout(){
         const mp = s.el.querySelector(".addr-map, .addr-pinmap"); if(mp) mp.scrollIntoView({ behavior:"smooth", block:"center" });
         return;
       }
+      if(bye26Before3()){ toast(PT.errMsg("bye26_open_3pm"), 4500); return; }
+      if((bye26Before5() && !cust.sched) || (cust.sched && bye26SchedBad(schedISO()))){
+        toast(PT.errMsg("bye26_from_5pm"), 5000);
+        const lb = s.el.querySelector('[data-when="later"]'); if(lb && !cust.sched) lb.click();
+        else { const ft = $("#fTime"); if(ft) ft.focus(); }
+        return;
+      }
       if(cust.sched){
         if(!cust.sTime){ toast(T("예약 시간을 골라주세요","Please pick a time"), 3000); $("#fTime").focus(); return; }
         const t = new Date(schedISO());
@@ -855,7 +916,8 @@ function openCheckout(){
       busy = true; $("#placeBtn").disabled = true; $("#placeBtn").textContent = T("주문 전송 중…","Sending…");
       try{
         const res = await api.placeOrder({
-          items: orderLines().map(lineOut),
+          items: orderLines().map(lineOut)
+            .concat(bye && bye26On() && sub >= BYE26.min && bye26Egg() ? [{ id:"gyeranjjim", name:"계란찜", en:"Gyeran Jjim", opts:[], unitPrice:0, qty:1, svc:true, origUnit:220, promo:"bye26egg" }] : []),
           subtotal: sub, name:cust.name.trim(), phone:cust.phone.trim(), addr: isPickup() ? "Store pickup" : cust.addr.trim(), lat: av.lat, lng: av.lng,
           order_type: isPickup() ? "pickup" : "delivery", scheduled_at: schedISO(),
           memo:cust.memo.trim(), payment:cust.payment, lang:PT.LANG, coupon_id: acct && chosen.length ? chosen[0].id : null, coupon_ids: acct ? chosen.map(c => c.id) : [], ...(!acct && chosen.length ? { coupon_code: guestCode.code } : {}), quote_id: qok ? quote.quote_id : null, device: PT.deviceKey() });

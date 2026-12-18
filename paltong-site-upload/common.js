@@ -392,7 +392,12 @@ function couponDiscount(c, subtotal){
   const raw = c.discount_type === "percent" ? Math.min(c.max_discount ?? Infinity, Math.floor(subtotal * c.amount / 100)) : c.amount;
   return Math.max(0, Math.min(subtotal, raw));
 }
+/* 🎆 Good bye 2026 쿠폰 (BYE2026): 쿠폰 자체 할인은 0 — 12/31 에 배달 5%/계란찜 · 픽업 15% 를 DB 트리거가 넣음 (sql/promo_bye2026.sql)
+   다른 쿠폰과 같이 못 씀 · 12/31 (마닐라) 에만 사용 가능 */
+const isBye26 = c => !!c && String(c.code || "").toUpperCase() === "BYE2026";
+const bye26Today = () => { const t = Date.now(); return t >= Date.parse("2026-12-31T00:00:00+08:00") && t < Date.parse("2027-01-01T00:00:00+08:00"); };
 function couponValue(c){
+  if(isBye26(c)) return "5~15%";
   if(c.discount_type === "item") return T(`🎁 ${c.item_name || ""} 무료`, `🎁 Free ${c.item_en || c.item_name || ""}`);
   return c.discount_type === "percent" ? `${c.amount}%` : peso(c.amount);
 }
@@ -405,6 +410,7 @@ function couponFace(c, subtotal){
 }
 const couponsFace = (list, subtotal) => (list || []).reduce((s, c) => s + couponFace(c, subtotal), 0);
 function couponCond(c){
+  if(isBye26(c)) return T("12/31 당일 · ₱1,000 이상 (배달비 제외) · 배달 5% 또는 계란찜 / 픽업 15% · 최대 ₱500 · 다른 쿠폰과 같이 사용 불가", "Dec 31 only · ₱1,000+ (excl. delivery fee) · delivery 5% or free Gyeran Jjim / pickup 15% · max ₱500 · can't combine");
   const parts = [];
   if(c.discount_type === "percent" && c.max_discount) parts.push(T(`최대 ${peso(c.max_discount)} 할인`, `max ${peso(c.max_discount)} off`));
   if(c.discount_type === "item") parts.push(T(`${peso(c.item_price || c.amount)} 상당`, `worth ${peso(c.item_price || c.amount)}`));
@@ -467,6 +473,7 @@ function stampText(st){
 }
 function couponUsable(c, subtotal){
   if(c.used_at) return false;
+  if(isBye26(c) && !bye26Today()) return false;
   if(c.expires_at && new Date(c.expires_at) < new Date()) return false;
   return subtotal >= (c.min_order || 0) && couponFace(c, subtotal) < subtotal;   // 쿠폰 값은 음식값보다 작아야 (47단계)
 }
@@ -482,6 +489,7 @@ function stackMax(st){ return Math.max(1, Math.round(+((st || {}).coupon_stack_m
 function couponStackOk(list, st, subtotal){
   if(subtotal != null && list.length && couponsFace(list, subtotal) >= subtotal) return false;   // 쿠폰 합계는 음식값보다 작게
   if(list.length <= 1) return true;
+  if(list.some(isBye26)) return false;   // BYE2026 은 혼자만
   if(list.length > stackMax(st)) return false;
   const allow = new Set((st || {}).coupon_stack || []);
   for(let i = 0; i < list.length; i++) for(let j = i + 1; j < list.length; j++)
@@ -641,6 +649,9 @@ function errMsg(e){
     [/print_jobs|print_station/, ["가게에서 49단계 SQL 설치가 필요해요 (인쇄 스테이션)", "Run SQL step 49 first (print station)"]],
     [/coupon_code_member/, ["회원은 쿠폰 코드를 등록한 뒤 쿠폰함에서 골라 써주세요", "Members: add the code first, then pick it from your coupons"]],
     [/check_coupon_code|coupon_code.*(function|column)/i, ["가게에서 48단계 설치가 필요해요 (비회원 쿠폰 코드)", "Guest coupon codes are not set up yet"]],
+    [/bye26_only_1231/, ["Good bye 2026 쿠폰은 12/31 당일에만 쓸 수 있어요", "The Good bye 2026 coupon works on Dec 31 only"]],
+    [/bye26_open_3pm/, ["12/31은 오후 3시부터 주문할 수 있어요", "On Dec 31, orders open at 3:00 PM"]],
+    [/bye26_from_5pm/, ["12/31은 오후 5시부터 받을 수 있어요. '시간 예약'으로 5시 이후 시간을 골라주세요", "On Dec 31, delivery and pickup start at 5:00 PM. Please schedule for 5:00 PM or later"]],
     [/closing_time/, ["오전 7:50~8:00은 마감 정산 시간이라 주문을 받지 않아요. 8시부터 다시 주문할 수 있어요", "Orders pause 7:50–8:00 AM for daily closing. Please order again from 8:00 AM"]],
     [/jtv_drink/, ["JTV 매장 주문은 음료를 살 수 없어요. 장바구니에서 음료를 빼주세요", "Drinks are not available for JTV orders. Please remove them from your cart"]],
     [/jtv_price/, ["JTV 주소 주문은 정가로 계산돼요. 화면을 새로고침한 뒤 다시 주문해주세요", "Orders to JTV venues use regular prices. Please refresh and order again"]],
@@ -1716,6 +1727,6 @@ async function closingOrders(day, list){
   const back = o => o.credit_at && o.payment !== "credit" && o.received_at;
   return list.filter(o => !(back(o) && bizDay(o.received_at) !== day)).concat(cr.filter(o => back(o) && o.status === "done" && bizDay(o.received_at) === day && orderDay(o) !== day));
 }
-window.PT = { closingOrders, PROMO_SOJU, promoSojuOn, sojuPromo, deviceKey, deviceFp, isPrivateMode, phoneFake, contactLines, contactHTML, PRINT_SETS, PRINT_SETS_EN, KIND_LABEL, printKinds, manilaDay, bizDay, bizStart, DAY_START_HOUR, orderDay, get menuCfgActive(){ return menuCfgActive; }, loadMenuData, exportMenu, priceSig, politeKo, CATS, get menuOv(){ return menuOv; }, applyMenuOverrides, cleanForTranslate, setTranslateKey, googleTranslate, splitKoEn, msgText, schedLabel, menuToEnglish, matchZone, zoneFee, phoneMask, phoneValue, phoneOk, phoneDigits, phoneFmt, englishOnly, EN_NAME, EN_ADDR, hasHangul, stampRewards, stampText, isMemberPhone, normPhone, phoneEmail, prettyPhone, couponDiscount, couponValue, couponFace, couponsFace, couponCond, couponUsable, COUPON_KINDS, couponKind, stackKey, stackMax, couponStackOk, couponsDiscount, bestCoupons, stackRulesText, repriceLine, setNoSale, get noSale(){ return noSale; }, setJtvPlaces, isJtvAt, jtvPicks, errMsg, CFG, MENU, ITEM_BY_ID, esc, peso, ls, L, T, setLang, get LANG(){ return LANG; },
+window.PT = { closingOrders, PROMO_SOJU, promoSojuOn, sojuPromo, deviceKey, deviceFp, isPrivateMode, phoneFake, contactLines, contactHTML, PRINT_SETS, PRINT_SETS_EN, KIND_LABEL, printKinds, manilaDay, bizDay, bizStart, DAY_START_HOUR, orderDay, get menuCfgActive(){ return menuCfgActive; }, loadMenuData, exportMenu, priceSig, politeKo, CATS, get menuOv(){ return menuOv; }, applyMenuOverrides, cleanForTranslate, setTranslateKey, googleTranslate, splitKoEn, msgText, schedLabel, menuToEnglish, matchZone, zoneFee, phoneMask, phoneValue, phoneOk, phoneDigits, phoneFmt, englishOnly, EN_NAME, EN_ADDR, hasHangul, stampRewards, stampText, isMemberPhone, normPhone, phoneEmail, prettyPhone, couponDiscount, couponValue, couponFace, couponsFace, couponCond, couponUsable, isBye26, bye26Today, COUPON_KINDS, couponKind, stackKey, stackMax, couponStackOk, couponsDiscount, bestCoupons, stackRulesText, repriceLine, setNoSale, get noSale(){ return noSale; }, setJtvPlaces, isJtvAt, jtvPicks, errMsg, CFG, MENU, ITEM_BY_ID, esc, peso, ls, L, T, setLang, get LANG(){ return LANG; },
   orderPrefix, orderCode, isDine, inClosingWindow, isSvc, svcValue, riderPhone, riderEmail, STATUS, stageOf, payInfo, isOnlinePay, lineName, lineOpt, optList, optLine, optChips, shortName, unitBreak, compressImage, api, DEMO, receiptDoc, printReceipt, toast };
 })();
