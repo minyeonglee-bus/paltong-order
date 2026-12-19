@@ -92,7 +92,7 @@ const KIND = { order:"🧾 주문 Order", count:"✍️ 실사 Count", in:"📥 
 let items = [], recipes = [], tab = "stock", menu = [], since = {}, todayIns = [], inFocus = "", cDraft = {}, recountAt = null, reports = [], repUrls = {};
 /* 🔄 전체 리셋 뒤 아직 안 센 품목 (12/21 08:00 리셋, 사장님 12/20) */
 const toRecount = () => recountAt ? items.filter(i => i.active && !isFlag(i) && !i.counted_at) : [];
-const REP_KIND = { brand:"다른 브랜드·제품 · Different brand / product", size:"크기·용량 바뀜 · Different size / weight", pack:"묶음 개수 바뀜 · Different pcs per pack/box", unused:"이제 안 씀 · Not used anymore", new:"목록에 없는 물건 · Not on the list", other:"기타 · Other" };
+const REP_KIND = { brand:"다른 브랜드·제품 · Different brand / product", size:"크기·용량 바뀜 · Different size / weight", pack:"묶음 개수 바뀜 · Different pcs per pack/box", unused:"이제 안 씀 · Not used anymore", back:"원래 제품으로 돌아옴 · Back to the original product", new:"목록에 없는 물건 · Not on the list", other:"기타 · Other" };
 const who = () => localStorage.getItem("inv_name") || "";
 const askWho = () => { let n = who(); if(!n){ n = (prompt("이름 · Your name") || "").trim(); if(n) localStorage.setItem("inv_name", n); } return n; };
 
@@ -222,12 +222,32 @@ function shrinkPhoto(file){
     img.src = url;
   });
 }
+/* 원래 제품 ↔ (changed) 짝 */
+const hasPair = i => !!i.variant_of || items.some(x => x.variant_of === i.id);
+const inUseTag = i => hasPair(i) ? (recipes.some(r => r.item_id === i.id) ? ' <span class="tag g" style="background:var(--green);color:#fff">▶ 지금 사용 · in use</span>' : ' <span class="tag g">대기 · backup</span>') : "";
+/* 🚫 주문예정없음 — 사장 비밀번호 필요 (12/20) */
+function noOrderSheet(i, on){
+  sheet(`<h3>🚫 ${esc(i.name)}</h3><p>${on ? "주문예정없음으로 표시 · Mark as NOT reordering" : "주문예정없음 해제 · Remove 'not reordering'"}</p>
+    <p class="hint">${on ? "주문할 것 목록·부족 알림에서 빠져요 · Removed from To-order list and low-stock alerts." : "다시 부족하면 주문할 것에 나와요 · Shows in To-order again when low."}</p>
+    <label class="f">🔒 사장 비밀번호 · Owner password</label><input class="t" name="pin" type="password" autocomplete="off">`,
+  async ov => {
+    const pin = ov.querySelector("[name=pin]").value; if(!pin) throw new Error("비밀번호 · password");
+    try{ un(await sb.rpc("inv_set_no_order", { p_item:i.id, p_on:on, p_pin:pin, p_by:who() || null })); }
+    catch(e){ throw new Error(/owner_pin_wrong/.test(e.message || "") ? "비밀번호가 틀렸어요 · wrong password" : (e.message || e)); }
+  });
+}
+function bindNoOrder(){
+  document.querySelectorAll("[data-noord]").forEach(cb => cb.onclick = e => { e.preventDefault(); const i = items.find(x => x.id === cb.dataset.noord); if(i) noOrderSheet(i, !i.no_order); });
+}
+const noOrderBox = i => `<label style="display:inline-flex;gap:4px;align-items:center;font-size:11.5px;font-weight:700;color:var(--ink-soft);cursor:pointer;margin-top:3px"><input type="checkbox" data-noord="${i.id}" ${i.no_order ? "checked" : ""}> 🚫 주문예정없음 · Not reordering 🔒</label>`;
 /* 📸 바뀐 제품 보고: 사진 필수 */
 function reportSheet(i){
   sheet(`<h3>📸 ${i ? esc(i.name) + " — 바뀜? · Changed?" : "목록에 없는 물건 · Item not on the list"}</h3>
     <p class="hint">사진은 꼭! 라벨·크기·개수가 보이게 · Photo required — show the label, size and count.</p>
-    ${i ? `<label class="f">뭐가 바뀌었나요? · What changed?</label><select class="t" name="kind">${["brand", "size", "pack", "unused", "other"].map(k => `<option value="${k}">${REP_KIND[k]}</option>`).join("")}</select>`
-        : `<label class="f">물건 이름 · Item name</label><input class="t" name="iname" placeholder="e.g. Gochujang 1kg">`}
+    ${i ? `<label class="f">뭐가 바뀌었나요? · What changed?</label><select class="t" name="kind">${[...(hasPair(i) ? ["back"] : []), "brand", "size", "pack", "unused", "other"].map(k => `<option value="${k}">${REP_KIND[k]}</option>`).join("")}</select>
+          <p class="hint">브랜드·크기·묶음·기타 → "${esc((i.variant_of ? itemNm(i.variant_of) : i.name))} (changed)" 줄이 자동으로 생기고 그 줄로 세요 · a "(changed)" row is added automatically — count the new product there.</p>`
+        : `<label class="f">물건 이름 · Item name</label><input class="t" name="iname" placeholder="e.g. Gochujang 1kg">
+           <label class="f">분류 · Section</label><select class="t" name="cat">${Object.entries(CATS).filter(([k]) => k !== "chicken").map(([k, v]) => `<option value="${k}" ${k === "dry" ? "selected" : ""}>${v}</option>`).join("")}</select>`}
     <label class="f">설명 · Details</label><input class="t" name="note" placeholder="${i ? "e.g. new brand, 1 pack = 40 pcs now" : "e.g. 1 box = 10 packs"}">
     <label class="f">센 양 · How many you have</label><input class="t" name="counted" placeholder="e.g. 3 packs + 12 pcs">
     <label class="f">📷 사진 · Photo</label><input class="t" name="photo" type="file" accept="image/*" capture="environment">`,
@@ -237,7 +257,8 @@ function reportSheet(i){
     const name = i ? i.name : g("iname").value.trim(); if(!name) throw new Error("물건 이름 · Item name");
     const blob = await shrinkPhoto(f), path = `changes/${new Date().toISOString().slice(0, 10)}/${Date.now()}_${Math.random().toString(36).slice(2, 8)}.jpg`;
     un(await sb.storage.from("inventory").upload(path, blob, { contentType:"image/jpeg" }));
-    un(await sb.rpc("inv_report_add", { p_item: i ? i.id : null, p_name: name, p_kind: i ? g("kind").value : "new", p_note: g("note").value, p_path: path, p_counted: g("counted").value, p_by: n }));
+    const res = un(await sb.rpc("inv_report_add", { p_item: i ? i.id : null, p_name: name, p_kind: i ? g("kind").value : "new", p_note: g("note").value, p_path: path, p_counted: g("counted").value, p_by: n, p_cat: i ? null : g("cat").value }));
+    if(res && res.made){ inFocus = res.made; setTimeout(() => toast("✅ 사진 저장 → 표시된 줄에 센 숫자 넣기 · Saved → enter the count in the highlighted row", 5000), 300); }
   });
 }
 
@@ -247,7 +268,7 @@ function renderStock(){
   let h = "";
   /* 🛒 주문할 것 (한국구매 제외) — 직원이 주문하고 ✓주문함, 📥 입고 들어오면 자동으로 지워짐 (12/4 사장님 요청) */
   const isKr = i => KR_CATS.includes(i.cat), all = [...need, ...out, ...low];
-  const toOrder = all.filter(i => !isKr(i)), kr = all.filter(isKr);
+  const toOrder = all.filter(i => !isKr(i) && !i.no_order), kr = all.filter(i => isKr(i) && !i.no_order);   // 🚫 주문예정없음은 빠짐
   h += recountBanner() + reportsHTML();
   if(toOrder.length) h += `<div class="sec">🛒 주문할 것 · To order (${toOrder.filter(i => !i.ordered_at).length})</div><div class="card" style="border-color:var(--red)">` + toOrder.map(i => `<div class="row" style="grid-template-columns:1fr auto"><div class="nm"><b>${esc(i.name)}</b>${!isFlag(i) && Number(i.qty) <= 0 ? '<span class="tag r">No stock</span>' : isFlag(i) ? '<span class="tag r">주문필요</span>' : '<span class="tag y">Low</span>'}
       <div class="s">${esc(i.name_ko || "")}${isFlag(i) ? "" : ` · 남음 · left ${esc(qtyTxt(i))}`}${i.ordered_at ? ` · <b style="color:var(--green)">✓ 주문함 · ordered ${esc(i.ordered_by || "")} ${tm(i.ordered_at)}</b>` : ""}</div></div>
@@ -262,15 +283,16 @@ function renderStock(){
       if(isFlag(i)) return flagRow(i);
       const used = since[i.id] || 0, a = auto(i);
       return `<div class="row ${isLow(i) ? "low" : ""} ${Number(i.qty) <= 0 && i.counted_at ? "zero" : ""}">
-        <div class="nm"><b>${esc(i.name)}</b>${a ? ' <span title="auto">🔄</span>' : ""}${!i.counted_at ? '<span class="tag g">아직 안 셈 · not counted</span>' : ""}${Number(i.qty) <= 0 && i.counted_at ? '<span class="tag r">No stock</span>' : isLow(i) ? '<span class="tag y">Low</span>' : ""}
+        <div class="nm"><b>${esc(i.name)}</b>${a ? ' <span title="auto">🔄</span>' : ""}${inUseTag(i)}${i.no_order ? '<span class="tag g">🚫 주문예정없음</span>' : ""}${!i.counted_at ? '<span class="tag g">아직 안 셈 · not counted</span>' : ""}${Number(i.qty) <= 0 && i.counted_at ? '<span class="tag r">No stock</span>' : isLow(i) ? '<span class="tag y">Low</span>' : ""}
           <div class="s">${esc(i.name_ko || "")}${i.counted_at ? ` · 실사 ${new Date(i.counted_at).toLocaleString("ko-KR", { month:"numeric", day:"numeric", hour:"2-digit", minute:"2-digit" })}${i.counted_by ? " " + esc(i.counted_by) : ""}` : ""}${used ? ` · 주문 −${fmt(used)}` : ""}${i.per_unit ? ` · 1 ${esc(i.unit)} = ${fmt(i.per_unit)}${esc(i.use_unit || "")} (≈ ${Math.round(Number(i.qty) * Number(i.per_unit)).toLocaleString()} ${esc(i.use_unit || "")})` : ""}${hasBox(i) ? ` · 1 box = ${fmt(i.box_size)} ${esc(i.unit)} (총 ${fmt(i.qty)})` : ""}${i.low_at != null ? ` · 🔔 ≤ ${fmt(i.low_at)}` : ""}</div>${usesTxt(i) ? `<div class="s" style="color:var(--ink)">🍽 ${esc(usesTxt(i))}<br><span style="color:var(--muted)">${esc(usesTxt(i, "ko"))}</span></div>` : ""}${i.note ? `<div class="s" style="color:var(--ink-soft);font-weight:700">${esc(i.note)}</div>` : ""}${i.sub_id ? `<div class="s" style="color:${Number(i.qty) <= 0 ? "var(--red)" : "var(--muted)"};font-weight:700">↪ ${Number(i.qty) <= 0 ? "지금" : "없으면"} ${esc((items.find(x => x.id === i.sub_id) || {}).name || i.sub_id)} 사용 · ${Number(i.qty) <= 0 ? "using" : "if out, use"} ${esc((items.find(x => x.id === i.sub_id) || {}).name || i.sub_id)}</div>` : ""}</div>
+        ${noOrderBox(i)}</div>
         <div class="q">${qtyTxt(i, i.qty, true)}</div>
         <div><button class="btn sm" data-in="${i.id}">＋</button> <button class="btn sm" data-out="${i.id}">－</button></div></div>`;
     }).join("") + `</div>`;
   }
   $("view").innerHTML = h;
   $("copyRep").onclick = copyReport; $("goCount").onclick = () => goTab("count"); $("goIn").onclick = () => goTab("in");
-  bindRecount(); bindReports();
+  bindRecount(); bindReports(); bindNoOrder();
   /* ＋ 는 바로 저장하지 않고 📥 입고 칸으로 (입고는 무조건 입고 칸에서, 12/4 사장님 요청) */
   document.querySelectorAll("[data-in]").forEach(b => b.onclick = () => { inFocus = b.dataset.in; goTab("in"); });
   document.querySelectorAll("[data-out]").forEach(b => b.onclick = () => quickMove(b.dataset.out, -1));
@@ -284,9 +306,10 @@ function renderStock(){
   bindFlags();
 }
 /* ☑️ 주문필요 체크박스 (치킨 냉동 등) — 누르면 바로 저장 */
-const flagRow = i => `<div class="row" style="grid-template-columns:1fr auto"><div class="nm"><b>${esc(i.name)}</b>${i.need_order ? '<span class="tag r">주문필요</span>' : ""}<div class="s">${esc(i.name_ko || "")}${i.counted_by && i.counted_at ? ` · ${new Date(i.counted_at).toLocaleString("ko-KR", { month:"numeric", day:"numeric", hour:"2-digit", minute:"2-digit" })} ${esc(i.counted_by)}` : ""}</div></div>
+const flagRow = i => `<div class="row" style="grid-template-columns:1fr auto"><div class="nm"><b>${esc(i.name)}</b>${i.need_order ? '<span class="tag r">주문필요</span>' : ""}${i.no_order ? '<span class="tag g">🚫 주문예정없음</span>' : ""}<div class="s">${esc(i.name_ko || "")}${i.counted_by && i.counted_at ? ` · ${new Date(i.counted_at).toLocaleString("ko-KR", { month:"numeric", day:"numeric", hour:"2-digit", minute:"2-digit" })} ${esc(i.counted_by)}` : ""}</div>${noOrderBox(i)}</div>
   <label style="display:flex;gap:6px;align-items:center;font-weight:700;white-space:nowrap;cursor:pointer"><input type="checkbox" data-flag="${i.id}" ${i.need_order ? "checked" : ""} style="width:22px;height:22px"> 주문필요 · Need</label></div>`;
 function bindFlags(){
+  bindNoOrder();
   document.querySelectorAll("[data-flag]").forEach(cb => cb.onchange = async () => {
     const n = who() || askWho(); if(!n){ cb.checked = !cb.checked; return; }
     try{ un(await sb.from("inv_items").update({ need_order:cb.checked, counted_at:new Date().toISOString(), counted_by:n, updated_at:new Date().toISOString() }).eq("id", cb.dataset.flag));
@@ -299,7 +322,7 @@ function copyReport(){
   const need = items.filter(i => i.active && isFlag(i) && i.need_order);
   const txt = Object.keys(CATS).map(c => { const l = act.filter(i => i.cat === c && !isFlag(i) && i.qty > 0); return l.length ? `(${REP_T[c]})\n${l.map(line).join("\n")}\n\n` : ""; }).join("") +
     (need.length ? `(Need to order)\n${need.map(i => i.name).join("\n")}\n\n` : "") +
-    `(No stock)\n${act.filter(i => !isFlag(i) && i.qty <= 0).map(i => i.name).join("\n")}`;
+    `(No stock)\n${act.filter(i => !isFlag(i) && i.qty <= 0 && !i.no_order).map(i => i.name).join("\n")}`;
   navigator.clipboard.writeText(txt).then(() => toast("복사됨 · Copied")).catch(() => prompt("Copy:", txt));
 }
 async function quickMove(id, sign){
@@ -377,7 +400,7 @@ function renderIn(){
 
 /* ---------- 실사 ---------- */
 /* 실사 줄: 아직 안 센 것 표시 + 📸 바뀜 버튼 */
-const cTag = i => `${!i.counted_at ? '<span class="tag r">⏳ 세기 · to count</span>' : ""} <button class="btn sm" data-crep="${i.id}" title="제품 바뀜 · product changed" style="padding:2px 7px">📸</button>`;
+const cTag = i => `${inUseTag(i)}${!i.counted_at ? '<span class="tag r">⏳ 세기 · to count</span>' : ""} <button class="btn sm" data-crep="${i.id}" title="제품 바뀜 · product changed" style="padding:2px 7px">📸</button>`;
 const IN_WORDS = /re-?stock|stock ?in|deliver|arriv|receiv|bought|purchas|입고|들어[옴왔온]|배달 ?옴|샀/i;
 function renderCount(){
   let h = `<div class="alert" style="${todayIns.length ? "background:var(--surface);border-color:var(--line)" : ""}"><b>① 📥 입고 먼저!</b> 오늘 들어온 물건 있으면 입고 칸에 먼저 넣고 세세요 · Stock in FIRST, then count.<br>
@@ -406,6 +429,8 @@ function renderCount(){
   $("view").innerHTML = h;
   $("cGoIn").onclick = () => goTab("in");
   $("cNew").onclick = () => reportSheet(null);
+  if(inFocus){ const el = document.querySelector(`[data-crep="${inFocus}"]`), row = el && el.closest(".row"); inFocus = "";
+    if(row){ row.scrollIntoView({ block:"center" }); row.style.background = "rgba(224,170,40,.22)"; const x = row.querySelector("input.n:not([data-bs])"); if(x) x.focus(); } }
   document.querySelectorAll("[data-crep]").forEach(b => b.onclick = () => reportSheet(items.find(i => i.id === b.dataset.crep)));
   /* 입고 칸 갔다 와도 센 숫자 안 지워지게 */
   document.querySelectorAll("[data-c],[data-cb],[data-cbu],[data-cpc]").forEach(x => {

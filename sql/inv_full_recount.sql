@@ -1,6 +1,6 @@
 -- =====================================================================
 -- 🔄 재고 전체 리셋 + 실제 카운트 + 📸 바뀐 제품 사진 보고 (사장님 2026-12-20)
---  · 2026-12-21 오전 8:00 (마닐라) = 00:00 UTC 에 모든 재고(체크박스 품목 제외)를 0 으로 → counted_at 비움 = "아직 안 셈"
+--  · 2026-12-20 오전 8:00 (마닐라) = 12/20 00:00 UTC (사장님: 12/20 오전 8시) 에 모든 재고(체크박스 품목 제외)를 0 으로 → counted_at 비움 = "아직 안 셈"
 --  · 직원이 실사 칸에서 실제로 센 숫자를 넣으면 그 숫자가 재고 (첫 카운트라 차이 이유·입고 확인 안 물음)
 --  · 리셋하면서 부족/없음 푸시가 수십 개 가지 않게 이 리셋 동안만 푸시 끔
 --  · 제품이 바뀌었으면(브랜드·크기·묶음 수·안 씀·목록에 없음) 사진 + 설명 → inv_reports, 사장님 푸시
@@ -74,17 +74,17 @@ begin
 end $$;
 revoke all on function public.inv_reset_all(text) from public, anon, authenticated;
 
--- 12/21 08:00 마닐라 한 번만 (돌고 나면 스스로 지움)
-create or replace function public.inv_reset_once_1221() returns void language plpgsql security definer set search_path = public as $$
+-- 12/20 08:00 마닐라 한 번만 (돌고 나면 스스로 지움)
+create or replace function public.inv_reset_once_1220() returns void language plpgsql security definer set search_path = public as $$
 begin
-  if now() >= timestamptz '2026-12-20 23:59:00+00' and now() < timestamptz '2026-12-21 06:00:00+00' then
+  if now() >= timestamptz '2026-12-19 23:59:00+00' and now() < timestamptz '2026-12-20 06:00:00+00' then
     perform inv_reset_all();
   end if;
-  perform cron.unschedule('paltong-inv-reset-1221');
+  perform cron.unschedule('paltong-inv-reset-1220');
 end $$;
-revoke all on function public.inv_reset_once_1221() from public, anon, authenticated;
-select cron.unschedule('paltong-inv-reset-1221') where exists (select 1 from cron.job where jobname = 'paltong-inv-reset-1221');
-select cron.schedule('paltong-inv-reset-1221', '0 0 21 12 *', 'select public.inv_reset_once_1221()');
+revoke all on function public.inv_reset_once_1220() from public, anon, authenticated;
+select cron.unschedule('paltong-inv-reset-1220') where exists (select 1 from cron.job where jobname = 'paltong-inv-reset-1220');
+select cron.schedule('paltong-inv-reset-1220', '0 0 20 12 *', 'select public.inv_reset_once_1220()');
 
 -- 📸 바뀐 제품 보고
 create table if not exists public.inv_reports (
