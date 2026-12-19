@@ -22,7 +22,6 @@ const DICT = [
   ["테스트: 새 주문 → 추가 주문 → 메시지 소리", "Test: new order → add-on → message sounds"],
   ["🔔 새 주문", "🔔 New order"], ["➕ 추가 주문", "➕ Add-on order"], ["💬 새 메시지", "💬 New message"], ["새 메시지", "New message"],
   ["주문 불러오기 실패 — 인터넷 연결 확인", "Couldn't load orders — check the internet connection"],
-  ["주문 화면 표시 오류 — 새로고침 해 주세요", "Order screen error — please refresh"],
 
   // ---- 필터 · 상태 ----
   ["처리 필요", "Needs action"], ["접수됨", "Accepted"], ["조리·입금 대기", "Cooking·awaiting payment"], ["조리·배달 중", "Cooking·delivering"],
