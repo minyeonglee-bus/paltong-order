@@ -89,7 +89,10 @@ const CAT_HINT = {
 };
 const rowHint = i => i.unit === "slice" ? "🧀 장 단위로 세기 (1팩 = 100장) · count SLICES (1 pack = 100)" : i.unit === "bowl" ? "🥣 볼 개수, 반 볼 0.5 · bowls, half = 0.5" : i.unit === "kg" ? "⚖️ kg (예 2.5 · e.g. 2.5)" : (i.cat === "frozen" && i.unit === "pack") ? "뜯은 팩 0.5 · opened = 0.5" : "";
 const KIND = { order:"🧾 주문 Order", count:"✍️ 실사 Count", in:"📥 입고 In", waste:"🗑 버림 Waste", adjust:"✏️ 조정 Adjust" };
-let items = [], recipes = [], tab = "stock", menu = [], since = {}, todayIns = [], inFocus = "", cDraft = {};
+let items = [], recipes = [], tab = "stock", menu = [], since = {}, todayIns = [], inFocus = "", cDraft = {}, recountAt = null, reports = [], repUrls = {};
+/* 🔄 전체 리셋 뒤 아직 안 센 품목 (12/21 08:00 리셋, 사장님 12/20) */
+const toRecount = () => recountAt ? items.filter(i => i.active && !isFlag(i) && !i.counted_at) : [];
+const REP_KIND = { brand:"다른 브랜드·제품 · Different brand / product", size:"크기·용량 바뀜 · Different size / weight", pack:"묶음 개수 바뀜 · Different pcs per pack/box", unused:"이제 안 씀 · Not used anymore", new:"목록에 없는 물건 · Not on the list", other:"기타 · Other" };
 const who = () => localStorage.getItem("inv_name") || "";
 const askWho = () => { let n = who(); if(!n){ n = (prompt("이름 · Your name") || "").trim(); if(n) localStorage.setItem("inv_name", n); } return n; };
 
@@ -132,6 +135,8 @@ async function load(){
   // 오늘 입고 (실사 전에 확인용)
   const d0 = new Date(); d0.setHours(0, 0, 0, 0);
   todayIns = un(await sb.from("inv_moves").select("*").eq("kind", "in").gte("created_at", d0.toISOString()).order("created_at", { ascending:false }));
+  try{ const st = un(await sb.from("inv_settings").select("recount_at").eq("id", 1).maybeSingle()); recountAt = st && st.recount_at || null; }catch(e){ recountAt = null; }
+  try{ reports = un(await sb.from("inv_reports").select("*").is("done_at", null).order("created_at", { ascending:false }).limit(50)) || []; }catch(e){ reports = []; }
   since = {};
   items.forEach(i => since[i.id] = mv.filter(m => m.item_id === i.id && (!i.counted_at || m.created_at > i.counted_at)).reduce((a, m) => a - Number(m.delta), 0));
 }
@@ -163,8 +168,78 @@ function qtyTxt(i, q = i.qty, html = false){
   return html ? `${fmt(q)} <small>${esc(i.unit)}</small>` : `${fmt(q)} ${i.unit}`;
 }
 const auto = i => (i.per_unit != null || !i.use_unit) && recipes.some(r => r.item_id === i.id);
-const isLow = i => !isFlag(i) && i.low_at != null && Number(i.qty) <= Number(i.low_at);
+const isLow = i => !isFlag(i) && !!i.counted_at && i.low_at != null && Number(i.qty) <= Number(i.low_at);   // 아직 안 센 건 부족 아님
 function render(){ ({ stock:renderStock, in:renderIn, count:renderCount, hist:renderHist, recipe:renderRecipe })[tab](); }
+
+/* ---------- 🔄 전체 다시 세기 + 📸 바뀐 제품 (12/20 사장님) ---------- */
+function recountBanner(){
+  const left = toRecount(); if(!left.length) return "";
+  return `<div class="alert" style="border-color:var(--red)"><b>🔄 전체 다시 세기 · FULL RECOUNT</b> — 재고를 0으로 리셋했어요. 모든 물건을 실제로 세서 ✍️ 실사에 넣어주세요.<br>
+    Stock was reset to 0. Count EVERYTHING you actually have and enter it in ✍️ Count.<br>
+    📸 제품이 바뀌었으면(브랜드·크기·묶음 개수·안 씀·목록에 없음) 사진 올리기 · Product changed? Upload a photo.<br>
+    <b>남은 것 · Left: ${left.length}</b> <span class="hint">(${esc(left.slice(0, 12).map(i => i.name).join(", "))}${left.length > 12 ? " …" : ""})</span>
+    ${tab === "count" ? "" : `<button class="btn sm red" data-gorc style="margin-left:6px">✍️ 세기 · Count</button>`}</div>`;
+}
+function bindRecount(){ document.querySelectorAll("[data-gorc]").forEach(b => b.onclick = () => goTab("count")); }
+function reportsHTML(){
+  if(!reports.length) return "";
+  return `<div class="sec">📸 바뀐 제품 보고 · Product change reports (${reports.length})</div><div class="card" style="border-color:var(--mustard)">` + reports.map(r => {
+    const it = r.item_id && items.find(i => i.id === r.item_id);
+    return `<div class="rc" style="align-items:flex-start"><div style="display:flex;gap:10px;align-items:flex-start">
+        <a data-rimg="${r.id}" target="_blank" style="flex-shrink:0;width:72px;height:72px;border-radius:10px;background:var(--line);display:block;overflow:hidden"></a>
+        <div><b>${esc(r.item_name || "?")}</b> <span class="tag y">${esc(REP_KIND[r.kind] || r.kind)}</span>
+          ${r.note ? `<div>${esc(r.note)}</div>` : ""}${r.counted ? `<div class="hint">센 양 · counted: <b>${esc(r.counted)}</b></div>` : ""}
+          <div class="hint">${esc(r.by_name || "")} · ${tm(r.created_at)}</div></div></div>
+      <span style="display:flex;flex-direction:column;gap:4px"><button class="btn sm" data-redit="${r.id}">✏️ ${it ? "품목 고치기 · Edit item" : "새 품목 · New item"}</button><button class="btn sm green" data-rdone="${r.id}">✓ 처리함 · Done</button></span></div>`;
+  }).join("") + `</div>`;
+}
+async function bindReports(){
+  document.querySelectorAll("[data-redit]").forEach(b => b.onclick = () => {
+    const r = reports.find(x => String(x.id) === b.dataset.redit), it = r && r.item_id && items.find(i => i.id === r.item_id);
+    itemSheet(it || null, it ? null : { name: (r && r.item_name) || "" });
+  });
+  document.querySelectorAll("[data-rdone]").forEach(b => b.onclick = async () => {
+    if(!confirm("품목을 고쳤나요? 처리함으로 표시할까요? · Mark as done?")) return;
+    try{ un(await sb.from("inv_reports").update({ done_at:new Date().toISOString(), done_by:who() || null }).eq("id", b.dataset.rdone)); await load(); render(); toast("✓"); }
+    catch(e){ toast("실패 · " + (e.message || e), 4000); }
+  });
+  for(const a of document.querySelectorAll("[data-rimg]")){
+    const r = reports.find(x => String(x.id) === a.dataset.rimg); if(!r) continue;
+    try{
+      if(!repUrls[r.photo_path]) repUrls[r.photo_path] = un(await sb.storage.from("inventory").createSignedUrl(r.photo_path, 60 * 60)).signedUrl;
+      a.href = repUrls[r.photo_path]; a.innerHTML = `<img src="${esc(repUrls[r.photo_path])}" style="width:100%;height:100%;object-fit:cover">`;
+    }catch(e){ a.textContent = "📷"; }
+  }
+}
+/* 사진 줄이기 (긴 변 1280px JPEG) — 무료 요금제 전송량 아끼기 */
+function shrinkPhoto(file){
+  return new Promise((ok, bad) => {
+    const img = new Image(), url = URL.createObjectURL(file);
+    img.onload = () => { const k = Math.min(1, 1280 / Math.max(img.width, img.height)), c = document.createElement("canvas");
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k); c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url); c.toBlob(b => b ? ok(b) : bad(new Error("photo")), "image/jpeg", 0.78); };
+    img.onerror = () => { URL.revokeObjectURL(url); bad(new Error("사진을 열 수 없어요 · can't open photo")); };
+    img.src = url;
+  });
+}
+/* 📸 바뀐 제품 보고: 사진 필수 */
+function reportSheet(i){
+  sheet(`<h3>📸 ${i ? esc(i.name) + " — 바뀜? · Changed?" : "목록에 없는 물건 · Item not on the list"}</h3>
+    <p class="hint">사진은 꼭! 라벨·크기·개수가 보이게 · Photo required — show the label, size and count.</p>
+    ${i ? `<label class="f">뭐가 바뀌었나요? · What changed?</label><select class="t" name="kind">${["brand", "size", "pack", "unused", "other"].map(k => `<option value="${k}">${REP_KIND[k]}</option>`).join("")}</select>`
+        : `<label class="f">물건 이름 · Item name</label><input class="t" name="iname" placeholder="e.g. Gochujang 1kg">`}
+    <label class="f">설명 · Details</label><input class="t" name="note" placeholder="${i ? "e.g. new brand, 1 pack = 40 pcs now" : "e.g. 1 box = 10 packs"}">
+    <label class="f">센 양 · How many you have</label><input class="t" name="counted" placeholder="e.g. 3 packs + 12 pcs">
+    <label class="f">📷 사진 · Photo</label><input class="t" name="photo" type="file" accept="image/*" capture="environment">`,
+  async ov => {
+    const g = k => ov.querySelector(`[name=${k}]`), n = who() || askWho(); if(!n) throw new Error("이름 · Name");
+    const f = g("photo").files[0]; if(!f) throw new Error("📷 사진을 올려주세요 · Photo required");
+    const name = i ? i.name : g("iname").value.trim(); if(!name) throw new Error("물건 이름 · Item name");
+    const blob = await shrinkPhoto(f), path = `changes/${new Date().toISOString().slice(0, 10)}/${Date.now()}_${Math.random().toString(36).slice(2, 8)}.jpg`;
+    un(await sb.storage.from("inventory").upload(path, blob, { contentType:"image/jpeg" }));
+    un(await sb.rpc("inv_report_add", { p_item: i ? i.id : null, p_name: name, p_kind: i ? g("kind").value : "new", p_note: g("note").value, p_path: path, p_counted: g("counted").value, p_by: n }));
+  });
+}
 
 /* ---------- 재고 ---------- */
 function renderStock(){
@@ -173,6 +248,7 @@ function renderStock(){
   /* 🛒 주문할 것 (한국구매 제외) — 직원이 주문하고 ✓주문함, 📥 입고 들어오면 자동으로 지워짐 (12/4 사장님 요청) */
   const isKr = i => KR_CATS.includes(i.cat), all = [...need, ...out, ...low];
   const toOrder = all.filter(i => !isKr(i)), kr = all.filter(isKr);
+  h += recountBanner() + reportsHTML();
   if(toOrder.length) h += `<div class="sec">🛒 주문할 것 · To order (${toOrder.filter(i => !i.ordered_at).length})</div><div class="card" style="border-color:var(--red)">` + toOrder.map(i => `<div class="row" style="grid-template-columns:1fr auto"><div class="nm"><b>${esc(i.name)}</b>${!isFlag(i) && Number(i.qty) <= 0 ? '<span class="tag r">No stock</span>' : isFlag(i) ? '<span class="tag r">주문필요</span>' : '<span class="tag y">Low</span>'}
       <div class="s">${esc(i.name_ko || "")}${isFlag(i) ? "" : ` · 남음 · left ${esc(qtyTxt(i))}`}${i.ordered_at ? ` · <b style="color:var(--green)">✓ 주문함 · ordered ${esc(i.ordered_by || "")} ${tm(i.ordered_at)}</b>` : ""}</div></div>
       ${i.ordered_at ? `<button class="btn sm" data-unord="${i.id}">취소 · Undo</button>` : `<button class="btn sm green" data-ord="${i.id}">✓ 주문함 · Ordered</button>`}</div>`).join("") + `</div><p class="hint">주문했으면 ✓ 누르기. 물건 오면 📥 입고에 넣으면 목록에서 빠져요 · Tap ✓ after ordering; it clears when the delivery is put in 📥 Stock In.</p>`;
@@ -194,6 +270,7 @@ function renderStock(){
   }
   $("view").innerHTML = h;
   $("copyRep").onclick = copyReport; $("goCount").onclick = () => goTab("count"); $("goIn").onclick = () => goTab("in");
+  bindRecount(); bindReports();
   /* ＋ 는 바로 저장하지 않고 📥 입고 칸으로 (입고는 무조건 입고 칸에서, 12/4 사장님 요청) */
   document.querySelectorAll("[data-in]").forEach(b => b.onclick = () => { inFocus = b.dataset.in; goTab("in"); });
   document.querySelectorAll("[data-out]").forEach(b => b.onclick = () => quickMove(b.dataset.out, -1));
@@ -299,30 +376,37 @@ function renderIn(){
 }
 
 /* ---------- 실사 ---------- */
+/* 실사 줄: 아직 안 센 것 표시 + 📸 바뀜 버튼 */
+const cTag = i => `${!i.counted_at ? '<span class="tag r">⏳ 세기 · to count</span>' : ""} <button class="btn sm" data-crep="${i.id}" title="제품 바뀜 · product changed" style="padding:2px 7px">📸</button>`;
 const IN_WORDS = /re-?stock|stock ?in|deliver|arriv|receiv|bought|purchas|입고|들어[옴왔온]|배달 ?옴|샀/i;
 function renderCount(){
   let h = `<div class="alert" style="${todayIns.length ? "background:var(--surface);border-color:var(--line)" : ""}"><b>① 📥 입고 먼저!</b> 오늘 들어온 물건 있으면 입고 칸에 먼저 넣고 세세요 · Stock in FIRST, then count.<br>
       오늘 입고 · today: <b>${todayIns.length ? todayIns.length + "건 · " + esc([...new Set(todayIns.map(m => itemNm(m.item_id)))].join(", ")) : "없음 · none"}</b>
       <button class="btn sm green" id="cGoIn" style="margin-left:6px">📥 입고 · Stock in</button></div>
+    ${recountBanner()}
     <p class="hint">센 숫자만 넣고 저장 (빈칸은 그대로) · Enter what you counted, leave blank to skip. 차이는 기록에 남아요 · differences are logged.</p>
+    <p class="hint">📸 = 제품이 바뀌었으면 눌러서 사진 · tap if the product changed (photo)</p>
     <label class="f">이름 · Name</label><input class="t" id="cWho" value="${esc(who())}">`;
   for(const c of Object.keys(CATS)){
     const list = items.filter(i => i.active && i.cat === c); if(!list.length) continue;
-    h += `<div class="sec">${CATS[c]}</div>${CAT_HINT[c] ? `<div class="alert" style="background:var(--surface);border-color:var(--line);margin:4px 0 8px">${CAT_HINT[c]}</div>` : ""}<div class="card">` + list.map(i => isFlag(i) ? flagRow(i) : isBundle(i) ? `<div class="row" style="grid-template-columns:1fr auto"><div class="nm"><b>${esc(i.name)}</b><div class="s">${esc(i.name_ko || "")} · 지금 앱 · app ${esc(qtyTxt(i))}</div>${usesTxt(i) ? `<div class="s">🍽 ${esc(usesTxt(i))}</div>` : ""}
+    h += `<div class="sec">${CATS[c]}</div>${CAT_HINT[c] ? `<div class="alert" style="background:var(--surface);border-color:var(--line);margin:4px 0 8px">${CAT_HINT[c]}</div>` : ""}<div class="card">` + list.map(i => isFlag(i) ? flagRow(i) : isBundle(i) ? `<div class="row" style="grid-template-columns:1fr auto"><div class="nm"><b>${esc(i.name)}</b>${cTag(i)}<div class="s">${esc(i.name_ko || "")} · 지금 앱 · app ${esc(qtyTxt(i))}</div>${usesTxt(i) ? `<div class="s">🍽 ${esc(usesTxt(i))}</div>` : ""}
         <div class="s" style="color:var(--ink-soft);font-weight:700">🛒 1 ${esc(i.unit)} (bundle) = ${fmt(i.per_unit)} ${esc(i.use_unit || "pcs")} · 묶음 + 낱개로 세기 · count bundles + loose pcs</div></div>
       <div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap;justify-content:flex-end"><input class="n" style="width:64px" inputmode="decimal" data-cbu="${i.id}" placeholder="0"><span class="hint">${esc(i.unit)}</span>
         <input class="n" style="width:64px" inputmode="numeric" data-cpc="${i.id}" placeholder="0"><span class="hint">${esc(i.use_unit || "pcs")}</span></div></div>`
-      : BOXCATS.includes(c) ? `<div class="row" style="grid-template-columns:1fr auto"><div class="nm"><b>${esc(i.name)}</b><div class="s">${esc(i.name_ko || "")} · 지금 앱 · app ${esc(qtyTxt(i))}</div>${usesTxt(i) ? `<div class="s">🍽 ${esc(usesTxt(i))}</div>` : ""}
+      : BOXCATS.includes(c) ? `<div class="row" style="grid-template-columns:1fr auto"><div class="nm"><b>${esc(i.name)}</b>${cTag(i)}<div class="s">${esc(i.name_ko || "")} · 지금 앱 · app ${esc(qtyTxt(i))}</div>${usesTxt(i) ? `<div class="s">🍽 ${esc(usesTxt(i))}</div>` : ""}
         <div class="s" style="margin-top:4px">1 box = <input class="n" style="width:62px;font-size:13px;padding:4px 6px" inputmode="decimal" data-bs="${i.id}" value="${i.box_size ?? ""}" placeholder="?"> ${esc(i.unit)}</div></div>
       <div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap;justify-content:flex-end"><input class="n" style="width:64px" inputmode="decimal" data-cb="${i.id}" placeholder="0"><span class="hint">box</span>
         <input class="n" style="width:64px" inputmode="decimal" data-c="${i.id}" placeholder="0"><span class="hint">${esc(i.unit)}</span></div></div>`
-      : `<div class="row"><div class="nm"><b>${esc(i.name)}</b><div class="s">${esc(i.name_ko || "")} · 지금 앱 · app ${fmt(i.qty)} ${esc(i.unit)}</div>${rowHint(i) ? `<div class="s" style="color:var(--ink-soft);font-weight:700">${rowHint(i)}</div>` : ""}</div>
+      : `<div class="row"><div class="nm"><b>${esc(i.name)}</b>${cTag(i)}<div class="s">${esc(i.name_ko || "")} · 지금 앱 · app ${fmt(i.qty)} ${esc(i.unit)}</div>${rowHint(i) ? `<div class="s" style="color:var(--ink-soft);font-weight:700">${rowHint(i)}</div>` : ""}</div>
       <input class="n" inputmode="decimal" data-c="${i.id}" placeholder="${fmt(i.qty)}"><div style="font-size:12px;color:var(--muted);width:44px">${esc(i.unit)}</div></div>`).join("") + `</div>`;
   }
   setTimeout(bindFlags, 0);
-  h += `<button class="btn red" id="cSave" style="width:100%;margin-top:14px;padding:13px">저장 · Save count</button><div id="cRes"></div>`;
+  h += `<button class="btn" id="cNew" style="width:100%;margin-top:14px">📸 ＋ 목록에 없는 물건 · Item not on the list</button>`;
+  h += `<button class="btn red" id="cSave" style="width:100%;margin-top:10px;padding:13px">저장 · Save count</button><div id="cRes"></div>`;
   $("view").innerHTML = h;
   $("cGoIn").onclick = () => goTab("in");
+  $("cNew").onclick = () => reportSheet(null);
+  document.querySelectorAll("[data-crep]").forEach(b => b.onclick = () => reportSheet(items.find(i => i.id === b.dataset.crep)));
   /* 입고 칸 갔다 와도 센 숫자 안 지워지게 */
   document.querySelectorAll("[data-c],[data-cb],[data-cbu],[data-cpc]").forEach(x => {
     const a = [...x.attributes].find(a => /^data-c/.test(a.name)), k = a.name + ":" + a.value;
@@ -351,7 +435,7 @@ function renderCount(){
     }
     if(!rows.length) return toast("숫자를 넣어주세요 · Enter counts");
     /* 앱 숫자와 10 넘게 차이 → 늘었으면 저장 막고 📥 입고 칸으로 (12/4: 입고는 무조건 입고 칸), 줄었으면 다시 확인 */
-    for(const r of rows.filter(r => r.total != null)){
+    for(const r of rows.filter(r => r.total != null && r.i.counted_at)){   // 리셋 뒤 첫 카운트는 확인 안 함
       const d = r.total - Number(r.i.qty), u = r.i.unit || "";
       if(d > BIG_DIFF){
         alert(`📦 ${r.i.name}\n앱 · app ${fmt(r.i.qty)} → 센 숫자 · counted ${fmt(r.total)} (+${fmt(d)} ${u})\n\n너무 많이 늘었어요. 들어온 물건은 📥 입고 칸에 먼저 넣고 다시 저장하세요. (센 숫자는 그대로 남아요)\nToo much more than the app. Enter the delivery in 📥 Stock In first, then save again. (Your counts are kept.)`);
@@ -364,7 +448,7 @@ function renderCount(){
       }
     }
     /* 판매(자동 차감) 후 앱 숫자와 다르면 이유 필수 (12/3 사장님 요청) → inv_moves.note 에 저장 */
-    for(const r of rows.filter(r => r.total != null)){
+    for(const r of rows.filter(r => r.total != null && r.i.counted_at)){   // 리셋 뒤 첫 카운트는 이유 안 물음
       const d = r.total - Number(r.i.qty);
       if(Math.abs(d) < reasonMin(r.i)) continue;
       let why = "";
@@ -443,8 +527,8 @@ function sheet(html, onSave){
   return ov;
 }
 const num = v => v === "" || v == null ? null : Number(v);
-function itemSheet(i){
-  const n = !i; i = i || { cat:"dry", unit:"pcs", active:true, sort:100 };
+function itemSheet(i, pre){
+  const n = !i; i = i || { cat:"dry", unit:"pcs", active:true, sort:100, ...(pre || {}) };
   sheet(`<h3>${n ? "새 품목 · New item" : esc(i.name)}</h3>
     ${n ? `<label class="f">ID (영문, 바꿀 수 없음)</label><input class="t" name="id" placeholder="e.g. honey_mustard">` : ""}
     <div class="grid2"><div><label class="f">이름 (EN)</label><input class="t" name="name" value="${esc(i.name || "")}"></div><div><label class="f">이름 (KO)</label><input class="t" name="name_ko" value="${esc(i.name_ko || "")}"></div></div>
