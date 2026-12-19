@@ -258,9 +258,16 @@ const FILTERS = [
 
 async function loadOrders(){
   const since = PT.bizStart(shiftDay(today(), -1)).toISOString();   // 어제 영업일 시작(오전 8시)부터
+  /* 서버에서 받아오기만 따로 — 휴대폰 화면이 막 켜졌을 때·와이파이가 잠깐 끊겼을 때 한 번 실패하는 건 흔해서
+     바로 띄우지 않고, 3번 연속(약 30~45초) 못 받아올 때만 '인터넷 연결 확인' 안내 */
+  let got;
+  try{ got = await api.listOrders(since); loadFails = 0; }
+  catch(e){ console.error(e); loadFails++;
+    if(loadFails >= 3 && !document.hidden){ toast("주문 불러오기 실패 — 인터넷 연결 확인", 3000); loadFails = 0; }
+    return; }
   try{
     const prev = new Map(orders.map(o => [o.id, o]));
-    orders = await api.listOrders(since);
+    orders = got;
     const fresh = orders.filter(o => { const p = prev.get(o.id); if(PT.isDine(o)) return false;
       if(!p) return o.status !== "cancelled";
       return (NEED_ACTION.includes(o.status) && p.status !== o.status) || (o.items_added_at && o.items_added_at !== p.items_added_at)
@@ -271,9 +278,11 @@ async function loadOrders(){
     if(viewDay && viewDay !== today()) dayOrders = await api.listOrdersByDay(viewDay).catch(() => dayOrders);
     renderOrders();
     if(!$("diningView").hidden) renderDining();
-  }catch(e){ console.error(e); toast("주문 불러오기 실패 — 인터넷 연결 확인", 3000); }
+  }catch(e){ console.error(e); toast(L("주문 화면 표시 오류 — 새로고침 해 주세요", "Order screen error — please refresh"), 4000); }   // 인터넷 문제가 아니라 화면 그리기 오류
 }
-let prevLoaded = false;
+let prevLoaded = false, loadFails = 0;
+/* 화면이 다시 켜지면 바로 새로고침 (꺼져 있던 동안 실시간 연결이 끊겼을 수 있음) */
+document.addEventListener("visibilitychange", () => { if(!document.hidden && !$("appView").hidden){ clearTimeout(window._lt); window._lt = setTimeout(loadOrders, 1500); } });
 
 /* ---------------- 알림 (소리 + 브라우저 알림) ---------------- */
 /* 알림 소리는 기본 ON — 🔔 버튼으로 직접 끄기 전까지 계속 켜져 있음 (이 기기에 기억)
