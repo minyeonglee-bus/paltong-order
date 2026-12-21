@@ -33,7 +33,7 @@ declare
 begin
   if o.items is null or jsonb_typeof(o.items) <> 'array' then return o; end if;
   v_has := exists (select 1 from jsonb_array_elements(o.items) x where coalesce(x->>'promo', '') = 'bye26egg');
-  v_on := v_at >= timestamptz '2026-12-31 00:00+08' and v_at < timestamptz '2027-01-01 00:00+08'
+  v_on := v_at >= timestamptz '2026-12-31 00:00+08' and v_at < timestamptz '2027-01-01 04:30+08'
           and coalesce(o.source, '') = 'web' and coalesce(o.channel, '') = ''
           and coalesce(o.subtotal, 0) >= 1000
           and public.order_has_bye2026(o.coupon_ids, o.coupon_code);
@@ -92,7 +92,7 @@ begin
     if coalesce(cardinality(new.coupon_ids), 0) > 1 or (coalesce(cardinality(new.coupon_ids), 0) > 0 and coalesce(new.coupon_code, '') <> '') then
       raise exception 'coupon_stack_not_allowed';
     end if;
-    if v_at < timestamptz '2026-12-31 00:00+08' or v_at >= timestamptz '2027-01-01 00:00+08' then raise exception 'bye26_only_1231'; end if;
+    if v_at < timestamptz '2026-12-31 00:00+08' or v_at >= timestamptz '2027-01-01 04:30+08' then raise exception 'bye26_only_1231'; end if;
   end if;
   if coalesce(new.source, '') = 'web' and coalesce(new.channel, '') = '' then
     -- 12/31 아침 8시 ~ 오후 3시: 주문 안 받음
@@ -113,6 +113,6 @@ create trigger orders_bye2026_guard before insert on public.orders
 -- 🎟 쿠폰 코드 BYE2026: 쿠폰 자체 할인은 0 (amount 는 0 을 못 넣어서 percent 5 + 최대 ₱0) — 실제 할인·계란찜은 위 트리거가 넣음
 --   ₱1,000 이상, 12/31 까지, 회원당 1번
 insert into public.coupon_codes(code, title, discount_type, amount, max_discount, min_order, ends_at, per_member_limit, total_limit, active, stackable)
-values ('BYE2026', 'Good bye 2026', 'percent', 5, 0, 1000, '2026-12-31 23:59:59+08', 1, null, true, false)
+values ('BYE2026', 'Good bye 2026', 'percent', 5, 0, 1000, '2027-01-01 04:29:59+08', 1, null, true, false)
 on conflict (code) do update set title = excluded.title, discount_type = excluded.discount_type, amount = excluded.amount, max_discount = excluded.max_discount,
   min_order = excluded.min_order, ends_at = excluded.ends_at, active = true, stackable = false;

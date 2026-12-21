@@ -342,7 +342,7 @@ function renderMenu(){
    실제 할인·서비스 줄은 DB 트리거 orders_promo_bye2026 이 붙임 (sql/promo_bye2026.sql). 여기는 안내·선택·예상 금액만.
    계란찜을 고르면 items 에 promo:'bye26egg' 줄을 같이 보냄 (₱0).
    12/31 시간 규칙 (DB orders_bye2026_guard 와 같음): 아침 8시~오후 3시 주문 안 받음 · 오후 5시 전에는 5시 이후 예약만. */
-const BYE26 = { start: Date.parse("2026-12-31T00:00:00+08:00"), end: Date.parse("2027-01-01T00:00:00+08:00"), min: 1000, max: 500 };
+const BYE26 = { start: Date.parse("2026-12-31T00:00:00+08:00"), end: Date.parse("2027-01-01T04:30:00+08:00"), min: 1000, max: 500 };
 const bye26On = () => { const t = Date.now(); return t >= BYE26.start && t < BYE26.end; };
 const bye26EggOk = () => !soldOut.gyeranjjim;
 const bye26Egg = () => !isPickup() && cust.bye26 === "egg" && bye26EggOk();
