@@ -89,7 +89,7 @@ const CAT_HINT = {
 };
 const rowHint = i => i.unit === "slice" ? "🧀 장 단위로 세기 (1팩 = 100장) · count SLICES (1 pack = 100)" : i.unit === "bowl" ? "🥣 볼 개수, 반 볼 0.5 · bowls, half = 0.5" : i.unit === "kg" ? "⚖️ kg (예 2.5 · e.g. 2.5)" : (i.cat === "frozen" && i.unit === "pack") ? "뜯은 팩 0.5 · opened = 0.5" : "";
 const KIND = { order:"🧾 주문 Order", count:"✍️ 실사 Count", in:"📥 입고 In", waste:"🗑 버림 Waste", adjust:"✏️ 조정 Adjust" };
-let items = [], recipes = [], tab = "stock", menu = [], since = {}, todayIns = [], inFocus = "", cDraft = {}, recountAt = null, reports = [], repUrls = {};
+let items = [], recipes = [], tab = "stock", menu = [], since = {}, todayIns = [], inFocus = "", cDraft = {}, recountAt = null, reports = [], repUrls = {}, lastIn = {};
 /* 🔄 전체 리셋 뒤 아직 안 센 품목 (12/21 08:00 리셋, 사장님 12/20) */
 const toRecount = () => recountAt ? items.filter(i => i.active && !isFlag(i) && !i.counted_at) : [];
 const REP_KIND = { brand:"다른 브랜드·제품 · Different brand / product", size:"크기·용량 바뀜 · Different size / weight", pack:"묶음 개수 바뀜 · Different pcs per pack/box", unused:"이제 안 씀 · Not used anymore", back:"원래 제품으로 돌아옴 · Back to the original product", new:"목록에 없는 물건 · Not on the list", other:"기타 · Other" };
@@ -137,6 +137,8 @@ async function load(){
   todayIns = un(await sb.from("inv_moves").select("*").eq("kind", "in").gte("created_at", d0.toISOString()).order("created_at", { ascending:false }));
   try{ const st = un(await sb.from("inv_settings").select("recount_at").eq("id", 1).maybeSingle()); recountAt = st && st.recount_at || null; }catch(e){ recountAt = null; }
   try{ reports = un(await sb.from("inv_reports").select("*").is("done_at", null).order("created_at", { ascending:false }).limit(50)) || []; }catch(e){ reports = []; }
+  /* 📥 품목별 마지막 입고 날짜 (사장님 12/22) — 못 불러오면 null → 화면에 안 나옴 */
+  try{ lastIn = Object.fromEntries(un(await sb.from("inv_last_in").select("item_id,last_in,by_name")).map(x => [x.item_id, x])); }catch(e){ lastIn = null; }
   since = {};
   items.forEach(i => since[i.id] = mv.filter(m => m.item_id === i.id && (!i.counted_at || m.created_at > i.counted_at)).reduce((a, m) => a - Number(m.delta), 0));
 }
@@ -263,6 +265,11 @@ function reportSheet(i){
 }
 
 /* ---------- 재고 ---------- */
+const lastInTxt = i => { if(!lastIn || isFlag(i)) return ""; const x = lastIn[i.id];
+  if(!x) return "📥 마지막 입고 기록 없음 · No delivery recorded";
+  const d = new Date(x.last_in).toLocaleDateString("ko-KR", { timeZone:"Asia/Manila", month:"numeric", day:"numeric", weekday:"short" });
+  return `📥 마지막 입고 · Last in: ${d}${x.by_name ? " " + x.by_name : ""}`; };
+const lastInHTML = i => { const t = lastInTxt(i); return t ? `<div class="s" data-lastin="${i.id}">${esc(t)}</div>` : ""; };
 function renderStock(){
   const act = items.filter(i => i.active), out = act.filter(i => !isFlag(i) && Number(i.qty) <= 0 && i.counted_at), low = act.filter(i => isLow(i) && Number(i.qty) > 0), need = act.filter(i => isFlag(i) && i.need_order);
   let h = "";
@@ -271,7 +278,7 @@ function renderStock(){
   const toOrder = all.filter(i => !isKr(i) && !i.no_order), kr = all.filter(i => isKr(i) && !i.no_order);   // 🚫 주문예정없음은 빠짐
   h += recountBanner() + reportsHTML();
   if(toOrder.length) h += `<div class="sec">🛒 주문할 것 · To order (${toOrder.filter(i => !i.ordered_at).length})</div><div class="card" style="border-color:var(--red)">` + toOrder.map(i => `<div class="row" style="grid-template-columns:1fr auto"><div class="nm"><b>${esc(i.name)}</b>${!isFlag(i) && Number(i.qty) <= 0 ? '<span class="tag r">No stock</span>' : isFlag(i) ? '<span class="tag r">주문필요</span>' : '<span class="tag y">Low</span>'}
-      <div class="s">${esc(i.name_ko || "")}${isFlag(i) ? "" : ` · 남음 · left ${esc(qtyTxt(i))}`}${i.ordered_at ? ` · <b style="color:var(--green)">✓ 주문함 · ordered ${esc(i.ordered_by || "")} ${tm(i.ordered_at)}</b>` : ""}</div></div>
+      <div class="s">${esc(i.name_ko || "")}${isFlag(i) ? "" : ` · 남음 · left ${esc(qtyTxt(i))}`}${i.ordered_at ? ` · <b style="color:var(--green)">✓ 주문함 · ordered ${esc(i.ordered_by || "")} ${tm(i.ordered_at)}</b>` : ""}</div>${lastInHTML(i)}</div>
       ${i.ordered_at ? `<button class="btn sm" data-unord="${i.id}">취소 · Undo</button>` : `<button class="btn sm green" data-ord="${i.id}">✓ 주문함 · Ordered</button>`}</div>`).join("") + `</div><p class="hint">주문했으면 ✓ 누르기. 물건 오면 📥 입고에 넣으면 목록에서 빠져요 · Tap ✓ after ordering; it clears when the delivery is put in 📥 Stock In.</p>`;
   if(kr.length) h += `<div class="alert" style="background:var(--surface);border-color:var(--line)"><b>🇰🇷 한국 구매 (사장님) · Korea (owner):</b> ${kr.map(i => `${esc(i.name)} ${isFlag(i) ? "" : esc(qtyTxt(i))}`).join(", ")}</div>`;
   h += `<div style="display:flex;gap:6px;flex-wrap:wrap;margin:6px 0"><button class="btn" id="copyRep">📋 주문톡용 복사 · Copy report</button><button class="btn green" id="goIn">📥 입고 넣기 · Stock in</button><button class="btn" id="goCount">✍️ 지금 세기 · Count now</button></div>
@@ -284,7 +291,7 @@ function renderStock(){
       const used = since[i.id] || 0, a = auto(i);
       return `<div class="row ${isLow(i) ? "low" : ""} ${Number(i.qty) <= 0 && i.counted_at ? "zero" : ""}">
         <div class="nm"><b>${esc(i.name)}</b>${a ? ' <span title="auto">🔄</span>' : ""}${inUseTag(i)}${i.no_order ? '<span class="tag g">🚫 주문예정없음</span>' : ""}${!i.counted_at ? '<span class="tag g">아직 안 셈 · not counted</span>' : ""}${Number(i.qty) <= 0 && i.counted_at ? '<span class="tag r">No stock</span>' : isLow(i) ? '<span class="tag y">Low</span>' : ""}
-          <div class="s">${esc(i.name_ko || "")}${i.counted_at ? ` · 실사 ${new Date(i.counted_at).toLocaleString("ko-KR", { month:"numeric", day:"numeric", hour:"2-digit", minute:"2-digit" })}${i.counted_by ? " " + esc(i.counted_by) : ""}` : ""}${used ? ` · 주문 −${fmt(used)}` : ""}${i.per_unit ? ` · 1 ${esc(i.unit)} = ${fmt(i.per_unit)}${esc(i.use_unit || "")} (≈ ${Math.round(Number(i.qty) * Number(i.per_unit)).toLocaleString()} ${esc(i.use_unit || "")})` : ""}${hasBox(i) ? ` · 1 box = ${fmt(i.box_size)} ${esc(i.unit)} (총 ${fmt(i.qty)})` : ""}${i.low_at != null ? ` · 🔔 ≤ ${fmt(i.low_at)}` : ""}</div>${usesTxt(i) ? `<div class="s" style="color:var(--ink)">🍽 ${esc(usesTxt(i))}<br><span style="color:var(--muted)">${esc(usesTxt(i, "ko"))}</span></div>` : ""}${i.note ? `<div class="s" style="color:var(--ink-soft);font-weight:700">${esc(i.note)}</div>` : ""}${i.sub_id ? `<div class="s" style="color:${Number(i.qty) <= 0 ? "var(--red)" : "var(--muted)"};font-weight:700">↪ ${Number(i.qty) <= 0 ? "지금" : "없으면"} ${esc((items.find(x => x.id === i.sub_id) || {}).name || i.sub_id)} 사용 · ${Number(i.qty) <= 0 ? "using" : "if out, use"} ${esc((items.find(x => x.id === i.sub_id) || {}).name || i.sub_id)}</div>` : ""}</div>
+          <div class="s">${esc(i.name_ko || "")}${i.counted_at ? ` · 실사 ${new Date(i.counted_at).toLocaleString("ko-KR", { month:"numeric", day:"numeric", hour:"2-digit", minute:"2-digit" })}${i.counted_by ? " " + esc(i.counted_by) : ""}` : ""}${used ? ` · 주문 −${fmt(used)}` : ""}${i.per_unit ? ` · 1 ${esc(i.unit)} = ${fmt(i.per_unit)}${esc(i.use_unit || "")} (≈ ${Math.round(Number(i.qty) * Number(i.per_unit)).toLocaleString()} ${esc(i.use_unit || "")})` : ""}${hasBox(i) ? ` · 1 box = ${fmt(i.box_size)} ${esc(i.unit)} (총 ${fmt(i.qty)})` : ""}${i.low_at != null ? ` · 🔔 ≤ ${fmt(i.low_at)}` : ""}</div>${lastInHTML(i)}${usesTxt(i) ? `<div class="s" style="color:var(--ink)">🍽 ${esc(usesTxt(i))}<br><span style="color:var(--muted)">${esc(usesTxt(i, "ko"))}</span></div>` : ""}${i.note ? `<div class="s" style="color:var(--ink-soft);font-weight:700">${esc(i.note)}</div>` : ""}${i.sub_id ? `<div class="s" style="color:${Number(i.qty) <= 0 ? "var(--red)" : "var(--muted)"};font-weight:700">↪ ${Number(i.qty) <= 0 ? "지금" : "없으면"} ${esc((items.find(x => x.id === i.sub_id) || {}).name || i.sub_id)} 사용 · ${Number(i.qty) <= 0 ? "using" : "if out, use"} ${esc((items.find(x => x.id === i.sub_id) || {}).name || i.sub_id)}</div>` : ""}</div>
         ${noOrderBox(i)}</div>
         <div class="q">${qtyTxt(i, i.qty, true)}</div>
         <div><button class="btn sm" data-in="${i.id}">＋</button> <button class="btn sm" data-out="${i.id}">－</button></div></div>`;
