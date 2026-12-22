@@ -83,7 +83,7 @@ const CAT_HINT = {
   container:"🥡 묶음(plastic·pack) + 낱개로 세기 · Count bundles + loose pcs",
   dry:"📦 box + plastic(pack) 으로 세기 · Count boxes + plastics/packs",
   frozen:"🧊 팩으로 세기 · Count in PACKS. <b>뜯은 팩은 0.5</b> · <b>Opened pack = 0.5</b><br>삼겹살 · 로컬 쭈꾸미 · 똥집 · 순살 닭고기 · <b>닭발(뼈·무뼈)</b>은 <b>kg</b> (저울, 예: 2.5, 해동한 것도 같이) · Pork belly, local pusit, gizzard, boneless chicken, <b>dakbal</b> in <b>kg</b> (weigh, e.g. 2.5, include thawed)<br>🥣 양념 버무린 것(날개 · 뼈 닭발)도 <b>kg</b> — 볼 여러 개면 무게 합쳐서 (예: 1.8 + 0.7 = 2.5) — <b>이것부터 먼저 나감</b> · Mixed-with-sauce also in <b>kg</b> (add up all bowls) — <b>used first</b><br>먹태는 개수 · Maktae in pcs",
-  chicken:"☑️ 소스는 주문해야 하면 체크 (바로 저장) · Tick sauces that need ordering (saves right away) · 치킨 파우더는 plastic 개수 · Chicken powder: count plastics",
+  chicken:"☑️ 소스는 주문해야 하면 체크, 들어오면 체크 풀고 입고일 적기 · Tick sauces that need ordering; when delivered, untick and enter the date · 치킨 파우더는 plastic 개수 · Chicken powder: count plastics",
   korea_drink:"🥫 캔·병 개수 · Count cans / bottles",
   drink:"🥫 캔·병 개수 · Count cans / bottles"
 };
@@ -265,7 +265,8 @@ function reportSheet(i){
 }
 
 /* ---------- 재고 ---------- */
-const lastInTxt = i => { if(!lastIn || isFlag(i)) return ""; const x = lastIn[i.id];
+const lastInTxt = i => { if(!isFlag(i) && !lastIn) return "";
+  const x = isFlag(i) ? (i.flag_in_on ? { last_in:i.flag_in_on + "T12:00:00+08:00", by_name:i.flag_in_by } : null) : lastIn[i.id];
   if(!x) return "📥 마지막 입고 기록 없음 · No delivery recorded";
   const d = new Date(x.last_in).toLocaleDateString("ko-KR", { timeZone:"Asia/Manila", month:"numeric", day:"numeric", weekday:"short" });
   return `📥 마지막 입고 · Last in: ${d}${x.by_name ? " " + x.by_name : ""}`; };
@@ -313,11 +314,33 @@ function renderStock(){
   bindFlags();
 }
 /* ☑️ 주문필요 체크박스 (치킨 냉동 등) — 누르면 바로 저장 */
-const flagRow = i => `<div class="row" style="grid-template-columns:1fr auto"><div class="nm"><b>${esc(i.name)}</b>${i.need_order ? '<span class="tag r">주문필요</span>' : ""}${i.no_order ? '<span class="tag g">🚫 주문예정없음</span>' : ""}<div class="s">${esc(i.name_ko || "")}${i.counted_by && i.counted_at ? ` · ${new Date(i.counted_at).toLocaleString("ko-KR", { month:"numeric", day:"numeric", hour:"2-digit", minute:"2-digit" })} ${esc(i.counted_by)}` : ""}</div>${noOrderBox(i)}</div>
+const flagRow = i => `<div class="row" style="grid-template-columns:1fr auto"><div class="nm"><b>${esc(i.name)}</b>${i.need_order ? '<span class="tag r">주문필요</span>' : ""}${i.no_order ? '<span class="tag g">🚫 주문예정없음</span>' : ""}<div class="s">${esc(i.name_ko || "")}${i.counted_by && i.counted_at ? ` · ${new Date(i.counted_at).toLocaleString("ko-KR", { month:"numeric", day:"numeric", hour:"2-digit", minute:"2-digit" })} ${esc(i.counted_by)}` : ""}</div>${lastInHTML(i)}<button class="btn sm" data-fin="${i.id}" style="padding:2px 7px;margin:3px 0">✏️ 입고일 · Date</button><br>${noOrderBox(i)}</div>
   <label style="display:flex;gap:6px;align-items:center;font-weight:700;white-space:nowrap;cursor:pointer"><input type="checkbox" data-flag="${i.id}" ${i.need_order ? "checked" : ""} style="width:22px;height:22px"> 주문필요 · Need</label></div>`;
+const mnlToday = () => new Date().toLocaleDateString("en-CA", { timeZone:"Asia/Manila" });
+/* 📥 소스 입고일: 주문필요 체크를 풀 때(uncheck) 꼭 적기, ✏️ 는 날짜만 고치기 (사장님 12/22) */
+function flagInSheet(i, uncheck){
+  const ov = sheet(`<h3>📥 ${esc(i.name)}${i.name_ko ? " · " + esc(i.name_ko) : ""}</h3>
+    <p>${uncheck ? "언제 들어왔나요? 입고일을 적으면 주문필요가 풀려요 · When did it arrive? Enter the date to clear “Need”." : "마지막 입고일 · Last delivery date"}</p>
+    <label class="f">입고일 · Date received</label><input class="t" type="date" name="day" max="${mnlToday()}" value="${uncheck ? mnlToday() : (i.flag_in_on || mnlToday())}" style="font-size:16px">
+    ${uncheck ? `<label style="display:flex;gap:8px;align-items:center;margin-top:12px;font-weight:700;font-size:13px"><input type="checkbox" name="mis" style="width:20px;height:20px"> 입고 아님, 잘못 체크함 · Not delivered, ticked by mistake</label>` : ""}`,
+  async ov => {
+    const n = who() || askWho(); if(!n) throw new Error("이름 · Name");
+    const mis = uncheck && ov.querySelector("[name=mis]").checked, day = ov.querySelector("[name=day]").value, now = new Date().toISOString(), up = { updated_at:now };
+    if(!mis){
+      if(!/^\d{4}-\d\d-\d\d$/.test(day)) throw new Error("입고일을 적어주세요 · Enter the date");
+      if(day > mnlToday()) throw new Error("오늘 이후 날짜는 안 돼요 · Date can't be in the future");
+      up.flag_in_on = day; up.flag_in_by = n;
+    }
+    if(uncheck) Object.assign(up, { need_order:false, counted_at:now, counted_by:n });
+    const res = un(await sb.from("inv_items").update(up).eq("id", i.id).select("id")); if(!res || !res.length) throw new Error("저장 안 됨 · Not saved");
+  });
+  const mis = ov.querySelector("[name=mis]"); if(mis) mis.onchange = () => ov.querySelector("[name=day]").disabled = mis.checked;
+}
 function bindFlags(){
   bindNoOrder();
+  document.querySelectorAll("[data-fin]").forEach(b => b.onclick = () => { const i = items.find(x => x.id === b.dataset.fin); if(i) flagInSheet(i, false); });
   document.querySelectorAll("[data-flag]").forEach(cb => cb.onchange = async () => {
+    if(!cb.checked){ cb.checked = true; const i = items.find(x => x.id === cb.dataset.flag); if(i) flagInSheet(i, true); return; }   // 풀기 = 입고일 적고 저장해야 풀림
     const n = who() || askWho(); if(!n){ cb.checked = !cb.checked; return; }
     try{ un(await sb.from("inv_items").update({ need_order:cb.checked, counted_at:new Date().toISOString(), counted_by:n, updated_at:new Date().toISOString() }).eq("id", cb.dataset.flag));
       await load(); render(); toast(cb.checked ? "🛒 주문필요 · Need to order" : "✓ 해제 · Cleared"); }
