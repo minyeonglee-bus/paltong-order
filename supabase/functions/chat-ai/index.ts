@@ -114,7 +114,7 @@ function storeInfoText(st: any, cooking = 0) {
   const faq = (st?.chat_faq || []).map((f: any) => `Q: ${f.q}${f.q_en ? " / " + f.q_en : ""}\nA (Korean): ${f.a}${f.a_en ? `\nA (English): ${f.a_en}` : ""}`).join("\n\n");
   return [
     `Now (Manila): ${manila(new Date().toISOString())}`,
-    `Store is ${st?.store_open === false ? "CLOSED right now" + (st?.store_closed_msg ? ` (${st.store_closed_msg})` : "") : "OPEN now"} · normally open 24 hours (no new orders 7:50–8:00 AM for daily closing)`,
+    `Store is ${st?.store_open === false ? "CLOSED right now" + (st?.store_closed_msg ? ` (${st.store_closed_msg})` : "") : "OPEN now"} · normally open 24 hours${Date.now() < Date.parse("2027-01-02T00:00:00+08:00") ? " (no new orders 7:50–8:00 AM for daily closing)" : ""}`,
     `Address: ${st?.store_addr || "Malate, Manila"} · Call/SMS ${st?.store_phone || "0947 547 5177"} · KakaoTalk paltongmalate · Viber/WhatsApp 0995 155 0156`,
     `Payments: ${PAYMENTS}`,
     `Delivery zones: ${(st?.delivery_zones || []).map((z: any) => `${z.name}: ${z.fee ? "₱" + z.fee : "free"}${z.free_over ? ` (free over ₱${z.free_over})` : ""}`).join(" | ")}. Other areas: fee calculated by distance on the order page (Lalamove/Grab possible).`,

@@ -302,7 +302,7 @@ const orderPrefix = o => o.order_prefix || (o.source === "dine" ? "T" : o.source
 const orderCode = o => `${orderPrefix(o)}-${o.order_no ?? ""}`;
 const isDine = o => o && o.source === "dine";
 /* 매일 오전 7:50 ~ 8:00 (마닐라) 마감 정산 시간 — 주문 받지 않음 (41단계, 서버에서도 막음) */
-const inClosingWindow = (at = Date.now()) => { const m = new Date(at + 8 * 3600e3), t = m.getUTCHours() * 60 + m.getUTCMinutes(); return t >= 470 && t < 480; };
+const inClosingWindow = (at = Date.now()) => { const m = new Date(at + 8 * 3600e3), t = m.getUTCHours() * 60 + m.getUTCMinutes(); return manilaDay(at) < MIDNIGHT_FROM && t >= 470 && t < 480; };   // 1/2부터 중지 없음 (사장님 12/23)
 const isOnlinePay = code => code !== "cash";
 
 /* 옵션/항목 표시 */
