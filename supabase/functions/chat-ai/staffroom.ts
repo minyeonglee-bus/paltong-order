@@ -1,0 +1,36 @@
+// ⏱ 직원이 이미 답한 배달K 방이라도, 손님이 시간을 물었는데 직원이 약 30초 안에 답하지 않으면
+//    그 질문에만 AI가 정해진 시간 안내를 보냄 (사장님 12/23). 30초 대기는 확장 프로그램(chatbot.js)이 함.
+// - 문구는 AI 가 짓지 않고 정해진 것만: 앞 주문 조리중 → 50분 이상 · 내 주문 조리중 → 20~30분 · 배달중 → 기사 GPS
+// - 시간 질문이 아니거나 답할 근거가 없으면 null → 지금까지처럼 AI 는 빠짐
+const TIME_ASK = /얼마나\s*(더\s*)?(걸|남|기다|오래)|몇\s*분|몇\s*시|언제|오래\s*걸|how\s*(much\s*)?long|how\s*many\s*min|what\s*time|\beta\b|\bwhen\b.*(arriv|com(e|ing)|deliver|ready|here|food|order)|gaano.*(katagal|tagal)|matagal\s*pa|anong\s*oras|kailan/i;
+const NOT_ORDER_TIME = /영업|오픈|마감|문\s*(열|닫)|\b(open|close|closing)\b|예약/i;   // 영업시간·예약 문의는 직원에게
+
+type Msg = { side: string; text: string; tr?: string; img?: boolean };
+export const isTimeAsk = (m: Msg) => !m.img && TIME_ASK.test(`${m.text} ${m.tr || ""}`) && !NOT_ORDER_TIME.test(`${m.text} ${m.tr || ""}`);
+
+// 마지막 가게 메시지 뒤에 온 손님 메시지들 → 시간 질문 / 그 밖의 말(직원이 봐야 함)
+export function pendingAsk(msgs: Msg[], isAck: (t: string) => boolean) {
+  let i = msgs.length; while (i > 0 && msgs[i - 1].side === "cust") i--;
+  const pend = msgs.slice(i);
+  const ask = pend.filter(isTimeAsk).pop() || null;
+  const others = pend.filter((m) => !isTimeAsk(m) && (m.img || !isAck(m.text)));
+  return { ask, others };
+}
+
+export function timeReply(own: any, ahead: number, eta: any): { ko: string; en: string; handoff: boolean; why: string } | null {
+  if (!own || own.order_type === "pickup" || own.scheduled_at) return null;
+  if (eta?.mode === "live") {
+    const km = String(eta.text).match(/about ([\d.]+ k?m) \(/), mi = String(eta.text).match(/in about (\d+)–(\d+) minutes/);
+    if (!km || !mi) return null;
+    return { ko: `기사님이 지금 약 ${km[1].replace(" ", "")} 거리에 계세요. 약 ${mi[1]}~${mi[2]}분 후 도착 예정이에요 🛵 조금만 기다려 주세요!`,
+      en: `The rider is about ${km[1]} away and should arrive in around ${mi[1]}–${mi[2]} minutes 🛵 Thank you for waiting!`, handoff: false, why: "기사 GPS 도착 예상" };
+  }
+  if (eta?.mode === "staff") return { ko: "기사님 위치를 바로 확인해서 알려드릴게요. 직원이 곧 답장드릴게요. 기다려 주셔서 감사합니다 🙏",
+    en: "We'll check where the rider is right away — a staff member will reply shortly. Thank you for waiting 🙏", handoff: true, why: `도착 시간 문의 · ${eta.why}` };
+  if (eta || own.status !== "confirmed" || own.cooked_at) return null;
+  return ahead > 0
+    ? { ko: "현재 앞에 주문이 있어서 50분 이상 걸릴 것 같아요. 최대한 빨리 조리 후 보내드릴게요. 기다려 주셔서 감사합니다 🙏",
+        en: "We have orders ahead of yours right now, so it may take 50 minutes or more. We'll cook and send it out as fast as we can. Thank you for waiting 🙏", handoff: false, why: `앞 주문 ${ahead}건 조리중` }
+    : { ko: "현재 조리 중입니다. 20~30분 정도 걸릴 것 같아요. 기다려 주셔서 감사합니다 🙏",
+        en: "Your order is being cooked now. It should take about 20–30 minutes. Thank you for waiting 🙏", handoff: false, why: "조리중 · 앞 주문 없음" };
+}

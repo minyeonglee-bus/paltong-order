@@ -9,6 +9,7 @@
 // 필요: Edge Function secret ANTHROPIC_API_KEY (선택: ANTHROPIC_CHAT_MODEL)
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { riderEta, enforceEta, ETA_RULE } from "./eta.ts";
+import { pendingAsk, timeReply } from "./staffroom.ts";
 
 const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
 const MODEL = Deno.env.get("ANTHROPIC_CHAT_MODEL") || "claude-haiku-5-5";
@@ -170,6 +171,25 @@ THIS CHAT IS IN THE DELIVERYK (배달K) APP, not on our website:
 - Messages starting with 🔔 or 📞 are the store's automatic notices (order accepted, rider, delivery, phone-number request).
 - Reply in ONE language: Korean if the customer wrote Korean, otherwise the customer's language (put it in reply_en). Still fill reply_ko.`;
 
+// ⏱ 직원이 답한 방의 시간 질문 (사장님 12/23) — dry 면 보내기·기록·알림 없이 결과만
+async function staffRoomTime(dk: any, ref: string, kind: string, msgs: any[], sig: string, state: any) {
+  const { ask, others } = pendingAsk(msgs, isAck);
+  if (kind !== "orders" || !ask) return json({ skip: "staff" });
+  const { data: own } = await sb.rpc("dk_find_order", { p_dk: ref });
+  if (!own?.id) return json({ skip: "staff" });
+  const a = timeReply(own, await cookingAhead(own), await riderEta(sb, own));
+  const reply = a ? "🤖 " + (HANGUL.test(ask.text) ? a.ko : a.en) : "";
+  if (!a || msgs.some((m: any) => m.side === "store" && m.text.trim() === reply)) return json({ skip: "staff" });   // 같은 안내는 한 번만
+  if (dk.dry) return json({ dry: true, reply, handoff: a.handoff, others: others.length, why: a.why });
+  await sb.from("ai_dk_state").upsert({ ref, last_sig: sig, replied_at: new Date().toISOString(), paused_until: state?.paused_until ?? null, updated_at: new Date().toISOString() });
+  if (a.handoff || others.length) {   // 시간 말고 다른 말도 있으면 직원이 놓치지 않게 알림
+    const t = others.length ? others.map((m: any) => m.img ? "[사진]" : m.text).join(" / ") : ask.text;
+    try { await sb.rpc("push_send", { p_title: "🙋 배달K 채팅 — 직원 확인 필요", p_body: `#${ref} ${dk.name || ""}: ${t.slice(0, 80)}`, p_tag: "aidk-" + ref, p_kind: "msg" }); } catch (_) { /* 무시 */ }
+  }
+  await log({ dk_ref: ref, action: a.handoff ? "handoff" : "replied", reason: `⏱ 직원 답 없음 → 시간 안내 (자동) · ${a.why}` });
+  return json({ reply, handoff: a.handoff, reason: a.why });
+}
+
 // 🛵 배달K 모드: 확장 프로그램이 읽은 대화 → 답장 (보내기는 확장 프로그램이)
 async function handleDk(req: Request, dk: any) {
   const { data: cfg } = await sb.from("dk_inbox_cfg").select("key").eq("id", 1).single();
@@ -191,7 +211,8 @@ async function handleDk(req: Request, dk: any) {
   if (!dk.test && state?.last_sig === sig) return json({ skip: "done" });
   // 직원이 이 방에서 직접 답한 적이 있으면 (🤖·배달K 자동 안내 말고) AI는 빠짐 (사장님 12/2)
   const staffMsg = msgs.filter((m: any) => m.side === "store" && (m.img || !/^(🤖|🔔|📞|📩|📋|🍳|🚚|💁|🛵|빨통 배달 위치 확인|문의를 종료)/.test(m.text))).pop();
-  if (!dk.test && staffMsg) return json({ skip: "staff" });
+  // ⏱ 예외: 시간 질문에 직원이 약 30초 답이 없으면 그 질문에만 정해진 시간 안내 (사장님 12/23, staffroom.ts)
+  if (!dk.test && staffMsg) return await staffRoomTime(dk, ref, kind, msgs, sig, state);
   if (isAck(last.text)) {   // 🤫 "네"·"감사합니다" 등 대답만 → 답장 안 함 (사장님 12/13)
     if (!dk.test) await sb.from("ai_dk_state").upsert({ ref, last_sig: sig, replied_at: null, paused_until: state?.paused_until ?? null, updated_at: new Date().toISOString() });
     await log({ dk_ref: ref, action: "skipped", reason: "ack" });
