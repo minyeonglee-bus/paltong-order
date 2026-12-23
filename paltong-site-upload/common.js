@@ -33,8 +33,13 @@ function applyMenuOverrides(ov){
 const manilaDay = d => new Date(d).toLocaleDateString("en-CA", { timeZone: "Asia/Manila" });
 /* 영업일 기준: 오전 8:00 ~ 다음날 오전 7:59 를 하루로 봄 (SQL 33단계와 같은 값) */
 const DAY_START_HOUR = 8;
-const bizDay = d => manilaDay(new Date(d).getTime() - DAY_START_HOUR * 3600e3);
-const bizStart = day => new Date(`${day}T${String(DAY_START_HOUR).padStart(2, "0")}:00:00+08:00`);
+/* 🌙 2027-01-02부터 하루 = 00:00 ~ 24:00 (사장님 12/23 · SQL midnight_from() 과 같은 날짜) */
+const MIDNIGHT_FROM = "2027-01-02";
+const bizDay = d => { const m = manilaDay(d); return m >= MIDNIGHT_FROM ? m : manilaDay(new Date(d).getTime() - DAY_START_HOUR * 3600e3); };
+const dayPlus = (d, n) => manilaDay(new Date(d + "T12:00:00+08:00").getTime() + n * 864e5);
+/* 그날의 시간 범위 글자 */
+const dayHours = d => { const nx = T("다음날 07:59", "7:59 AM"); return d >= MIDNIGHT_FROM ? "00:00 ~ 23:59" : dayPlus(d, 1) >= MIDNIGHT_FROM ? "08:00 ~ 23:59" : `${T("08:00", "8:00 AM")} ~ ${nx}`; };
+const bizStart = day => new Date(`${day}T${day >= MIDNIGHT_FROM ? "00" : String(DAY_START_HOUR).padStart(2, "0")}:00:00+08:00`);
 const orderDay = o => o.order_date || bizDay(o.created_at);
 /* 가격 지문: 메뉴별 정가·할인가·옵션 추가금 (바뀌면 가격 비밀번호 필요 — SQL menu_price_sig 와 같음) */
 function priceSig(data){
@@ -1727,6 +1732,6 @@ async function closingOrders(day, list){
   const back = o => o.credit_at && o.payment !== "credit" && o.received_at;
   return list.filter(o => !(back(o) && bizDay(o.received_at) !== day)).concat(cr.filter(o => back(o) && o.status === "done" && bizDay(o.received_at) === day && orderDay(o) !== day));
 }
-window.PT = { closingOrders, PROMO_SOJU, promoSojuOn, sojuPromo, deviceKey, deviceFp, isPrivateMode, phoneFake, contactLines, contactHTML, PRINT_SETS, PRINT_SETS_EN, KIND_LABEL, printKinds, manilaDay, bizDay, bizStart, DAY_START_HOUR, orderDay, get menuCfgActive(){ return menuCfgActive; }, loadMenuData, exportMenu, priceSig, politeKo, CATS, get menuOv(){ return menuOv; }, applyMenuOverrides, cleanForTranslate, setTranslateKey, googleTranslate, splitKoEn, msgText, schedLabel, menuToEnglish, matchZone, zoneFee, phoneMask, phoneValue, phoneOk, phoneDigits, phoneFmt, englishOnly, EN_NAME, EN_ADDR, hasHangul, stampRewards, stampText, isMemberPhone, normPhone, phoneEmail, prettyPhone, couponDiscount, couponValue, couponFace, couponsFace, couponCond, couponUsable, isBye26, bye26Today, COUPON_KINDS, couponKind, stackKey, stackMax, couponStackOk, couponsDiscount, bestCoupons, stackRulesText, repriceLine, setNoSale, get noSale(){ return noSale; }, setJtvPlaces, isJtvAt, jtvPicks, errMsg, CFG, MENU, ITEM_BY_ID, esc, peso, ls, L, T, setLang, get LANG(){ return LANG; },
+window.PT = { MIDNIGHT_FROM, dayPlus, dayHours, closingOrders, PROMO_SOJU, promoSojuOn, sojuPromo, deviceKey, deviceFp, isPrivateMode, phoneFake, contactLines, contactHTML, PRINT_SETS, PRINT_SETS_EN, KIND_LABEL, printKinds, manilaDay, bizDay, bizStart, DAY_START_HOUR, orderDay, get menuCfgActive(){ return menuCfgActive; }, loadMenuData, exportMenu, priceSig, politeKo, CATS, get menuOv(){ return menuOv; }, applyMenuOverrides, cleanForTranslate, setTranslateKey, googleTranslate, splitKoEn, msgText, schedLabel, menuToEnglish, matchZone, zoneFee, phoneMask, phoneValue, phoneOk, phoneDigits, phoneFmt, englishOnly, EN_NAME, EN_ADDR, hasHangul, stampRewards, stampText, isMemberPhone, normPhone, phoneEmail, prettyPhone, couponDiscount, couponValue, couponFace, couponsFace, couponCond, couponUsable, isBye26, bye26Today, COUPON_KINDS, couponKind, stackKey, stackMax, couponStackOk, couponsDiscount, bestCoupons, stackRulesText, repriceLine, setNoSale, get noSale(){ return noSale; }, setJtvPlaces, isJtvAt, jtvPicks, errMsg, CFG, MENU, ITEM_BY_ID, esc, peso, ls, L, T, setLang, get LANG(){ return LANG; },
   orderPrefix, orderCode, isDine, inClosingWindow, isSvc, svcValue, riderPhone, riderEmail, STATUS, stageOf, payInfo, isOnlinePay, lineName, lineOpt, optList, optLine, optChips, shortName, unitBreak, compressImage, api, DEMO, receiptDoc, printReceipt, toast };
 })();

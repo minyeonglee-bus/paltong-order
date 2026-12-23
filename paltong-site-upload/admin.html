@@ -181,7 +181,7 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="config.js"></script>
 <script src="menu.js?v=20261117"></script>
-<script src="common.js?v=20261216a"></script>
+<script src="common.js?v=20261223a"></script>
 <script src="qrcode.js"></script>
 <script src="printer.js?v=20261216a"></script>
 <script src="admin-i18n.js"></script>
@@ -629,7 +629,7 @@ function dayLabel(d){
 }
 const inCache = d => d >= shiftDay(today(), -1);   // 오늘·어제는 이미 불러온 orders 안에 있어요
 function srcOrdersAll(fk = filter){
-  if(!viewDay) return fk === "action" || fk === "pay" ? orders : orders.filter(o => PT.orderDay(o) === today());   // 처리 필요는 어제 못 끝낸 주문도 같이
+  if(!viewDay) return fk === "action" || fk === "pay" ? orders : orders.filter(o => PT.orderDay(o) === today() || (today() >= PT.MIDNIGHT_FROM && !["done", "cancelled"].includes(o.status)));   // 🌙 00시에 날짜가 바뀌어도 진행 중인 주문은 화면에 그대로   // 처리 필요는 어제 못 끝낸 주문도 같이
   return inCache(viewDay) ? orders.filter(o => PT.orderDay(o) === viewDay) : dayOrders;
 }
 function srcOrders(fk){ return srcOrdersAll(fk).filter(o => !PT.isDine(o) || ["done", "cancelled"].includes(o.status)); }   // 진행 중인 다이닝(T)은 🍽 Dining 창에서, 결제 끝난 다이닝은 여기 목록에도 (R17)
@@ -690,7 +690,7 @@ function renderDining(){
   const V = $("diningView"); if(!V || V.hidden) return;
   const t = today(), dine = orders.filter(PT.isDine);
   const open = dine.filter(o => !["done", "cancelled"].includes(o.status)).sort((a, b) => a.created_at.localeCompare(b.created_at));
-  const paid = dine.filter(o => o.status === "done" && PT.orderDay(o) === t).sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+  const paid = dine.filter(o => o.status === "done" && (t >= PT.MIDNIGHT_FROM && o.payment !== "credit" ? cbPayDay(o) : PT.orderDay(o)) === t).sort((a, b) => b.updated_at.localeCompare(a.updated_at));
   const by = {}; paid.forEach(o => { by[o.payment] = (by[o.payment] || 0) + (o.total || 0); });
   const total = paid.filter(o => o.payment !== "credit").reduce((a, o) => a + (o.total || 0), 0), nPaid = paid.filter(o => o.payment !== "credit").length;   // 📒 외상은 아직 받은 돈이 아님
   V.innerHTML = `<div class="daybar" style="margin-top:12px"><button class="primary-btn sm" id="dnNew" style="width:auto;padding:12px 18px">➕ ${L("새 다이닝 주문 (T)", "New dine-in order (T)")}</button>${creditBtnHTML("dnCredit")}
@@ -956,7 +956,7 @@ async function cashbookModal(day){
   const by = {}; rows.forEach(r => { by[r.pay] = (by[r.pay] || 0) + r.amt; });
   const total = rows.reduce((a, r) => a + r.amt, 0), url = CFG.CASHBOOK_URL || "";
   const ov = modal(`📒 ${L("캐시북으로 매출 보내기", "Send sales to Cash Book")} · ${esc(dayLabel(day))}`, `
-    <p class="hint" style="margin-top:0">${L("이 날(오전 8시~다음날 7:59) <b>결제 완료</b>된 주문을 (배달 완료 전이어도) 주문마다 매출 1줄로 보냅니다. 같은 주문은 여러 번 보내도 한 번만 들어가요.", "Each paid order of this day becomes one sale line. Sending again never duplicates.")}</p>
+    <p class="hint" style="margin-top:0">${L("이 날(${PT.dayHours(day)}) <b>결제 완료</b>된 주문을 (배달 완료 전이어도) 주문마다 매출 1줄로 보냅니다. 같은 주문은 여러 번 보내도 한 번만 들어가요.", "Each paid order of this day becomes one sale line. Sending again never duplicates.")}</p>
     <div class="calc-box">
       <div class="sum-row"><span>${L("결제 완료 주문", "Paid orders")}</span><b>${rows.length}${L("건", "")} · ${peso(total)}</b></div>
       ${Object.keys(by).map(k => `<div class="sum-row"><span>${k === "CASH" ? L("현금", "Cash") : k === "METROBANK" ? "Metrobank" : k === "GCASH" ? "GCash" : "Maya"}</span><span>${peso(by[k])}</span></div>`).join("")}
@@ -980,7 +980,7 @@ async function cashbookModal(day){
    결제 완료 = 완료(현금·다이닝) 또는 온라인 결제 확인 (캐시북으로 보내는 기준과 같음). 주문 건수는 그대로 주문한 날 기준. */
 const cbPaid = o => o.payment === "credit" ? false : o.status === "done" || (["confirmed", "delivering"].includes(o.status) && o.paid_total != null && (o.payment || "cash") !== "cash");
 const cbAmt = o => Math.round(+(o.status === "done" ? o.total : o.paid_total) || 0);
-function cbPayDay(o){ const od = PT.orderDay(o), at = o.received_at || o.receipt_at; if(!at) return od; const pd = PT.bizDay(at); return pd > od && od >= "2026-11-17" ? pd : od; }
+function cbPayDay(o){ const od = PT.orderDay(o), at = o.received_at || o.receipt_at || (o.status === "done" && PT.dayPlus(od, 1) >= PT.MIDNIGHT_FROM ? o.delivered_at : null); if(!at) return od; const pd = PT.bizDay(at); return pd > od && od >= "2026-11-17" ? pd : od; }
 let edgeDay = null, edgeList = [];   // 보는 날의 전날 주문 (전날 주문을 이날 결제한 것 찾기용)
 function edgeOrders(d){
   const p = shiftDay(d, -1); if(inCache(p)) return [];
@@ -998,7 +998,7 @@ function dayHead(d, all){
   const moved = [...inn.map(o => `+ ${tag(o)}·${md(PT.orderDay(o))} ${peso(cbAmt(o))}`),
                  ...out.map(o => `${tag(o)} ${peso(cbAmt(o))} → ${md(cbPayDay(o))}`)];
   const nos = ok.map(o => +o.order_no).filter(n => n > 0);
-  return `<div class="dayhead"><b>📅 ${esc(dayLabel(d))}</b> <span class="hint" style="margin:0">${L("08:00 ~ 다음날 07:59", "8:00 AM – 7:59 AM")}</span>
+  return `<div class="dayhead"><b>📅 ${esc(dayLabel(d))}</b> <span class="hint" style="margin:0">${PT.dayHours(d)}</span>
     <span class="hint">${L(`주문 ${ok.length}건`, `${ok.length} orders`)}${nos.length ? ` (#${Math.min(...nos)}~#${Math.max(...nos)})` : ""} · ${L(`완료 ${done.length}건`, `${done.length} done`)} · ${L("완료 매출", "Sales")} <b>${peso(sales)}</b>${live.length - ok.length ? ` · ${L(`취소 ${live.length - ok.length}건`, `${live.length - ok.length} cancelled`)}` : ""}</span>
     ${moved.length ? `<span class="hint" style="margin:0" title="${L("캐시북과 같게: 돈 받은 날 매출", "Same as Cash Book: counted on the day paid")}">💳 ${L("결제일 기준", "by pay day")}: ${moved.join(" · ")}</span>` : ""}</div>`;
 }
@@ -1024,7 +1024,7 @@ function renderOrders(){
 
   // 날짜별로 묶기 (최근 날짜 먼저) — 날짜마다 주문번호는 #1부터
   const days = [...new Set(list.map(PT.orderDay))].sort().reverse();
-  $("orders").innerHTML = list.length ? days.map(d => dayHead(d, SRC_ALL) + list.filter(o => PT.orderDay(o) === d).map(cardHTML).join("")).join("")
+  $("orders").innerHTML = list.length ? days.map(d => dayHead(d, !viewDay && d !== today() ? orders : SRC_ALL) + list.filter(o => PT.orderDay(o) === d).map(cardHTML).join("")).join("")
     : dayHead(viewDay || today(), SRC_ALL) + `<div class="empty-box" style="grid-column:1/-1">해당하는 주문이 없습니다</div>`;
   list.forEach(bindCard);
   $("orders").querySelectorAll("[data-crcard]").forEach(b => b.onclick = () => { const o = list.find(x => x.id === b.dataset.crcard); if(o) creditCollectModal(o); });

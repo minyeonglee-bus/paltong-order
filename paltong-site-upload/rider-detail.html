@@ -225,7 +225,7 @@ function renderWho(){
 function renderDay(){
   const isToday = day === today;
   $("dayBar").innerHTML = `<b style="font-size:15px">📅</b><button class="chip" id="dPrev">◀</button><input type="date" id="dPick" value="${esc(day)}" max="${esc(today)}">
-    <button class="chip" id="dNext" ${isToday ? "disabled" : ""}>▶</button>${isToday ? `<span class="hint" style="margin:0">${L("오늘 (오전 8시 기준)", "Today (from 8 AM)")}</span>` : `<button class="chip" id="dToday">${L("오늘", "Today")}</button>`}`;
+    <button class="chip" id="dNext" ${isToday ? "disabled" : ""}>▶</button>${isToday ? `<span class="hint" style="margin:0">${(today >= "2027-01-02" ? L("오늘 (00시 기준)", "Today (from 12 AM)") : L("오늘 (오전 8시 기준)", "Today (from 8 AM)"))}</span>` : `<button class="chip" id="dToday">${L("오늘", "Today")}</button>`}`;
   const go = d => { if(!d || d > today) return; day = d; selErrand = null; trail = []; fitted = false; load(); };
   $("dPrev").onclick = () => go(addDays(day, -1)); $("dNext").onclick = () => go(addDays(day, 1));
   $("dPick").onchange = e => go(e.target.value); const t = $("dToday"); if(t) t.onclick = () => go(today);
