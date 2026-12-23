@@ -401,6 +401,13 @@ function couponDiscount(c, subtotal){
    다른 쿠폰과 같이 못 씀 · 12/31 (마닐라) 에만 사용 가능 */
 const isBye26 = c => !!c && String(c.code || "").toUpperCase() === "BYE2026";
 const bye26Today = () => { const t = Date.now(); return t >= Date.parse("2026-12-31T00:00:00+08:00") && t < Date.parse("2027-01-01T04:30:00+08:00"); };
+/* 🍗 Chicken Coupon (사장님 12/23): 치킨 한마리 또는 반반(반마리 2개)이 있으면 맛·뼈·순살 상관없이 ₱50 할인. DB order_has_chicken_set 과 같은 규칙 (sql/coupon_chicken50.sql) */
+const CHICKEN_ID = /^(chicken_(bone|boneless|boneless_fried)|(fried|yangnyeom|garlic|soy|spicysoy)_(bone|boneless))$/;   // DB 메뉴 + menu.js 예비 메뉴
+let couponCart = () => [];                                  // 손님 화면이 현재 장바구니를 알려줌
+const setCouponCart = fn => { couponCart = fn; };
+const isChickenCp = c => !!c && c.discount_type === "chicken";
+const hasChickenSet = lines => (lines || []).filter(l => CHICKEN_ID.test(l.id) && +l.unitPrice > 0)
+  .reduce((s, l) => s + ((l.opts || []).some(o => o.ko === "한마리" || o.en === "Whole") ? 2 : 1) * (+l.qty || 0), 0) >= 2;
 function couponValue(c){
   if(isBye26(c)) return "5~15%";
   if(c.discount_type === "item") return T(`🎁 ${c.item_name || ""} 무료`, `🎁 Free ${c.item_en || c.item_name || ""}`);
@@ -417,6 +424,7 @@ const couponsFace = (list, subtotal) => (list || []).reduce((s, c) => s + coupon
 function couponCond(c){
   if(isBye26(c)) return T("12/31 영업일 (1/1 새벽 4:30까지) · ₱1,000 이상 (배달비 제외) · 배달 5% 또는 계란찜 / 픽업 15% · 최대 ₱500 · 다른 쿠폰과 같이 사용 불가", "Dec 31 (until 4:30 AM Jan 1) · ₱1,000+ (excl. delivery fee) · delivery 5% or free Gyeran Jjim / pickup 15% · max ₱500 · can't combine");
   const parts = [];
+  if(isChickenCp(c)) parts.push(T("치킨 한마리 또는 반마리 2개 (맛 자유)", "1 whole or 2 half chickens, any flavor"));
   if(c.discount_type === "percent" && c.max_discount) parts.push(T(`최대 ${peso(c.max_discount)} 할인`, `max ${peso(c.max_discount)} off`));
   if(c.discount_type === "item") parts.push(T(`${peso(c.item_price || c.amount)} 상당`, `worth ${peso(c.item_price || c.amount)}`));
   if(c.stackable) parts.push(T("다른 쿠폰과 같이 사용 가능", "stackable"));
@@ -479,6 +487,7 @@ function stampText(st){
 function couponUsable(c, subtotal){
   if(c.used_at) return false;
   if(isBye26(c) && !bye26Today()) return false;
+  if(isChickenCp(c) && !hasChickenSet(couponCart())) return false;
   if(c.expires_at && new Date(c.expires_at) < new Date()) return false;
   return subtotal >= (c.min_order || 0) && couponFace(c, subtotal) < subtotal;   // 쿠폰 값은 음식값보다 작아야 (47단계)
 }
@@ -495,6 +504,7 @@ function couponStackOk(list, st, subtotal){
   if(subtotal != null && list.length && couponsFace(list, subtotal) >= subtotal) return false;   // 쿠폰 합계는 음식값보다 작게
   if(list.length <= 1) return true;
   if(list.some(isBye26)) return false;   // BYE2026 은 혼자만
+  if(list.filter(isChickenCp).length > 1) return false;   // Chicken Coupon 은 주문당 1장
   if(list.length > stackMax(st)) return false;
   const allow = new Set((st || {}).coupon_stack || []);
   for(let i = 0; i < list.length; i++) for(let j = i + 1; j < list.length; j++)
@@ -624,6 +634,7 @@ function errMsg(e){
     [/rate limit/i, ["가입 설정 문제입니다. 가게에 문의해주세요 (관리자: Supabase에서 Confirm email 끄기)", "Sign-up setup issue. Please contact the store"]],
     [/Email not confirmed|confirm_required/i, ["가입 설정 문제입니다. 가게에 문의해주세요 (Confirm email 끄기 필요)", "Sign-up setup issue. Please contact the store"]],
     [/coupon_min_order:(\d+)/, m2 => [`최소 주문금액 ${peso(m2[1])} 이상일 때 사용할 수 있습니다`, `Minimum order ${peso(m2[1])}`]],
+    [/coupon_chicken_only/, ["치킨 한마리 또는 반마리 2개를 담아야 쓸 수 있는 쿠폰이에요", "Add 1 whole chicken or 2 halves to use this coupon"]],
     [/coupon_expired/, ["기간이 지난 쿠폰입니다", "This coupon has expired"]],
     [/coupon_invalid/, ["이미 사용했거나 사용할 수 없는 쿠폰입니다", "Coupon is not available"]],
     [/coupon_stack_max:(\d+)/, m2 => [`쿠폰은 한 주문에 ${m2[1]}장까지 쓸 수 있습니다`, `Up to ${m2[1]} coupons per order`]],
@@ -1732,6 +1743,6 @@ async function closingOrders(day, list){
   const back = o => o.credit_at && o.payment !== "credit" && o.received_at;
   return list.filter(o => !(back(o) && bizDay(o.received_at) !== day)).concat(cr.filter(o => back(o) && o.status === "done" && bizDay(o.received_at) === day && orderDay(o) !== day));
 }
-window.PT = { MIDNIGHT_FROM, dayPlus, dayHours, closingOrders, PROMO_SOJU, promoSojuOn, sojuPromo, deviceKey, deviceFp, isPrivateMode, phoneFake, contactLines, contactHTML, PRINT_SETS, PRINT_SETS_EN, KIND_LABEL, printKinds, manilaDay, bizDay, bizStart, DAY_START_HOUR, orderDay, get menuCfgActive(){ return menuCfgActive; }, loadMenuData, exportMenu, priceSig, politeKo, CATS, get menuOv(){ return menuOv; }, applyMenuOverrides, cleanForTranslate, setTranslateKey, googleTranslate, splitKoEn, msgText, schedLabel, menuToEnglish, matchZone, zoneFee, phoneMask, phoneValue, phoneOk, phoneDigits, phoneFmt, englishOnly, EN_NAME, EN_ADDR, hasHangul, stampRewards, stampText, isMemberPhone, normPhone, phoneEmail, prettyPhone, couponDiscount, couponValue, couponFace, couponsFace, couponCond, couponUsable, isBye26, bye26Today, COUPON_KINDS, couponKind, stackKey, stackMax, couponStackOk, couponsDiscount, bestCoupons, stackRulesText, repriceLine, setNoSale, get noSale(){ return noSale; }, setJtvPlaces, isJtvAt, jtvPicks, errMsg, CFG, MENU, ITEM_BY_ID, esc, peso, ls, L, T, setLang, get LANG(){ return LANG; },
+window.PT = { setCouponCart, isChickenCp, hasChickenSet, MIDNIGHT_FROM, dayPlus, dayHours, closingOrders, PROMO_SOJU, promoSojuOn, sojuPromo, deviceKey, deviceFp, isPrivateMode, phoneFake, contactLines, contactHTML, PRINT_SETS, PRINT_SETS_EN, KIND_LABEL, printKinds, manilaDay, bizDay, bizStart, DAY_START_HOUR, orderDay, get menuCfgActive(){ return menuCfgActive; }, loadMenuData, exportMenu, priceSig, politeKo, CATS, get menuOv(){ return menuOv; }, applyMenuOverrides, cleanForTranslate, setTranslateKey, googleTranslate, splitKoEn, msgText, schedLabel, menuToEnglish, matchZone, zoneFee, phoneMask, phoneValue, phoneOk, phoneDigits, phoneFmt, englishOnly, EN_NAME, EN_ADDR, hasHangul, stampRewards, stampText, isMemberPhone, normPhone, phoneEmail, prettyPhone, couponDiscount, couponValue, couponFace, couponsFace, couponCond, couponUsable, isBye26, bye26Today, COUPON_KINDS, couponKind, stackKey, stackMax, couponStackOk, couponsDiscount, bestCoupons, stackRulesText, repriceLine, setNoSale, get noSale(){ return noSale; }, setJtvPlaces, isJtvAt, jtvPicks, errMsg, CFG, MENU, ITEM_BY_ID, esc, peso, ls, L, T, setLang, get LANG(){ return LANG; },
   orderPrefix, orderCode, isDine, inClosingWindow, isSvc, svcValue, riderPhone, riderEmail, STATUS, stageOf, payInfo, isOnlinePay, lineName, lineOpt, optList, optLine, optChips, shortName, unitBreak, compressImage, api, DEMO, receiptDoc, printReceipt, toast };
 })();

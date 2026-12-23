@@ -181,7 +181,7 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="config.js"></script>
 <script src="menu.js?v=20261117"></script>
-<script src="common.js?v=20261223b"></script>
+<script src="common.js?v=20261223c"></script>
 <script src="qrcode.js"></script>
 <script src="printer.js?v=20261216a"></script>
 <script src="admin-i18n.js"></script>
@@ -3175,7 +3175,7 @@ $("staffBtn").onclick = () => staffModal();
 /* ---------------- 회원 · 쿠폰 관리 ---------------- */
 let mvSettings = null, mvCodes = [], mvMembers = [], mvQuery = "";
 const dstr = d => d ? new Date(d).toLocaleDateString(EN() ? "en-US" : "ko-KR", { month:"numeric", day:"numeric" }) : "";
-const cval = c => c.discount_type === "item" ? L(`🎁 ${c.item_name || ""} 무료 (${peso(c.item_price || c.amount)})`, `🎁 Free ${c.item_en || c.item_name || ""} (${peso(c.item_price || c.amount)})`) + (c.stackable ? " · 중복 가능" : "")
+const cval = c => c.discount_type === "chicken" ? L(`🍗 치킨 한마리·반반 ${peso(c.amount)} 할인`, `🍗 ${peso(c.amount)} off whole / half & half chicken`) : c.discount_type === "item" ? L(`🎁 ${c.item_name || ""} 무료 (${peso(c.item_price || c.amount)})`, `🎁 Free ${c.item_en || c.item_name || ""} (${peso(c.item_price || c.amount)})`) + (c.stackable ? " · 중복 가능" : "")
   : (c.stackable ? L("[중복 가능] ", "[stackable] ") : "") + (c.discount_type === "percent" ? `${c.amount}%${c.max_discount ? L(` (최대 ${peso(c.max_discount)})`, ` (max ${peso(c.max_discount)})`) : ""}` : peso(c.amount));
 function modal(title, bodyHTML, onOk, okLabel = "저장"){
   const ov = document.createElement("div"); ov.className = "overlay";
