@@ -1,8 +1,36 @@
 -- 🍳 조리 시작 때 예상 시간 자동 안내 (사장님 12/24 "조리 시작 시 무조건")
 -- 배달K·웹 배달 주문이 조리중(confirmed)이 되는 순간 손님 채팅에 한 번 보냄 (직원 버튼·입금 확인·배달K 동기화 모두)
 -- 앞에서 조리 중인 주문 0개 = 20~30분 · 1개 = 40분 · 2개 = 50분 · 그 뒤로 1개마다 +10분
---   ※ 세는 방법·시간은 chat-ai 의 cookingAhead / busyReply (staffroom.ts) 와 같아야 함 — 바꿀 때 같이 바꾸기
+--   ※ 시간(분)은 chat-ai 의 busyReply (staffroom.ts) 와 같아야 함 — 바꿀 때 같이 바꾸기
 -- 제외: 픽업·매장 테이블·예약 주문, 전화 등 채팅이 없는 주문. 첫 줄이 늘 같아서 chat_bot_post2 가 주문당 한 번만 보냄
+-- 앞에서 조리 중인 주문 수 — 자동 안내(아래 트리거)와 chat-ai(cookingAhead)가 같이 씀 (사장님 12/25: 매장 테이블도 포함)
+-- 배달K·웹·전화: 조리중이고 조리완료 전 (3시간 안) · 테이블: 음식(주류·음료, 서비스 메뉴 제외)이 들어간 지 30분 안
+--   테이블은 조리완료를 누르지 않아서 시간으로 셈. 30분 = 배달 주문 조리 시간 중간값(29분, 최근 14일)
+create or replace function public.cooking_ahead(p_order uuid default null) returns int
+language sql stable security definer set search_path = public as $$
+  with own as (
+    -- 본인 주문이 조리 중이면 그보다 먼저 들어온 것만, 아니면(문의·접수 단계) 지금 조리 중인 것 모두
+    select (select case when status = 'confirmed' and cooked_at is null then created_at end from public.orders where id = p_order) as before_at
+  ), drinks as (
+    select i->>'id' as id from public.menu_config m, jsonb_array_elements(m.data) c, jsonb_array_elements(c->'items') i
+     where c->>'cat' ~ '주류|음료'
+  )
+  select count(*)::int from public.orders o, own
+   where o.status = 'confirmed' and o.id is distinct from p_order
+     and (
+       (o.order_prefix <> 'T' and o.cooked_at is null and o.created_at > now() - interval '3 hours'
+         and (own.before_at is null or o.created_at < own.before_at))
+       or
+       (o.order_prefix = 'T' and o.created_at > now() - interval '12 hours' and exists (
+         select 1 from jsonb_array_elements(to_jsonb(o.items)) l
+          cross join lateral (select coalesce(nullif(l->>'added_at', '')::timestamptz, o.created_at) as at) f
+          where f.at > now() - interval '30 minutes' and (own.before_at is null or f.at < own.before_at)
+            and coalesce(l->>'svc', '') <> 'true' and coalesce(l->>'id', '') not in (select id from drinks where id is not null)))
+     )
+$$;
+revoke execute on function public.cooking_ahead(uuid) from public, anon, authenticated;
+grant execute on function public.cooking_ahead(uuid) to service_role;
+
 create or replace function public.orders_cook_eta_notify() returns trigger
 language plpgsql security definer set search_path = public as $$
 declare n int; v_ko text; v_en text; v_dk boolean := new.source = 'external' and new.channel = 'DK';
@@ -12,9 +40,7 @@ begin
   if coalesce(new.order_type, 'delivery') = 'pickup' or new.source = 'dine' or new.order_prefix = 'T' then return new; end if;
   if new.source = 'external' and not coalesce(v_dk, false) then return new; end if;
   begin
-    select count(*) into n from public.orders
-     where status = 'confirmed' and cooked_at is null and order_prefix <> 'T'
-       and created_at > now() - interval '3 hours' and created_at < new.created_at and id <> new.id;
+    n := public.cooking_ahead(new.id);
     if n = 0 then
       v_ko := '20~30분 정도 걸릴 것 같아요. 기다려 주셔서 감사합니다 🙏';
       v_en := 'It should take about 20–30 minutes. Thank you for waiting 🙏';

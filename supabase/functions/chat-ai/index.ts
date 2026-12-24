@@ -96,18 +96,12 @@ async function loadMenu() {
   const status: Record<string, any> = {}; for (const r of ms || []) status[r.item_id] = r;
   return menuText(mc?.data || [], status);
 }
-// 🍳 이 손님보다 앞에서 조리 중인 주문 수 (배달K + 웹, 매장 테이블 주문 제외 · 3시간 넘은 건 빼고) — 사장님 12/3
-// 12/16: 손님 본인 주문은 세지 않음. 본인 주문이 조리 중이면 먼저 들어온 주문만 셈 (조리 끝·배달 중인 앞 주문은 제외)
+// 🍳 이 손님보다 앞에서 조리 중인 주문 수 — DB 함수 cooking_ahead (sql/cook_start_eta.sql) 하나로 셈: 배달K·웹·전화 + 매장 테이블(음식 들어간 지 30분 안) (사장님 12/25)
 const isCooking = (o: any) => o?.status === "confirmed" && !o.cooked_at;
 async function cookingAhead(own: any = null) {
-  let q = sb.from("orders").select("id", { count: "exact", head: true })
-    .eq("status", "confirmed").is("cooked_at", null).neq("order_prefix", "T")
-    .gt("created_at", new Date(Date.now() - 3 * 3600e3).toISOString());
-  if (own?.id) q = q.neq("id", own.id);
-  if (isCooking(own)) q = q.lt("created_at", own.created_at);
-  const { count, error } = await q;
+  const { data, error } = await sb.rpc("cooking_ahead", { p_order: own?.id ?? null });
   if (error) throw error;
-  return count || 0;
+  return Number(data) || 0;
 }
 // 앞 주문이 없고(다 배달 중 등) 본인 주문이 조리 중 → 20~30분 안내 (사장님 12/16). 예약 주문은 제외
 const cookingNote = (own: any, ahead: number) => isCooking(own) && !own.scheduled_at && ahead === 0 ? "\nCOOKING NOW, NOTHING AHEAD" : "";
