@@ -8,7 +8,7 @@ const COPY_TOLD = /복사|\bcopy\b/i;
 const OUR_LINK = /paltong-order\S*\/track/i;
 
 type Msg = { side: string; text: string; tr?: string; img?: boolean };
-export const LINK_KO = "배달K에서 라라무브·그랩 외 다른 링크는 눌리지 않게 막아놔서요 🙏 번거로우시겠지만 링크를 복사해서 인터넷 창(크롬·사파리)에 붙여넣어 확인해 주세요. 감사합니다!";
+export const LINK_KO = "배달K에서 라라무브·그랩 외 다른 링크는 눌리지 않게 막아놔서요 🙏 번거로우시겠지만 링크를 복사해서 링크 붙여넣기 후 확인부탁드립니다";
 export const LINK_EN = "Sorry po, the DeliveryK app blocks links other than Lalamove and Grab 🙏 Please copy the link and paste it into your browser (Chrome or Safari) to open it. Thank you!";
 
 export const isLinkTrouble = (m: Msg) => {
