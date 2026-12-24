@@ -23,10 +23,10 @@ begin
       v_en := format('There %s ahead of yours right now, so it should take about %s minutes. We''ll cook and send it out as fast as we can. Thank you for waiting 🙏',
                      case when n = 1 then 'is 1 order' else 'are ' || n || ' orders' end, 30 + 10 * n);
     end if;
-    -- 웹 손님은 "조리를 시작했습니다" 안내가 따로 나가므로 시간만
+    -- "조리를 시작" 안내는 배달K·웹에서 따로 나가므로 시간만
     perform public.chat_bot_post2(new.id,
-      case when v_dk then '🍳 조리를 시작했어요!' else '⏱ 예상 시간 안내' end || E'\n' || v_ko,
-      case when v_dk then '🍳 We started cooking!' else '⏱ Estimated time' end || E'\n' || v_en);
+      '⏱ 예상 시간 안내' || E'\n' || v_ko,
+      '⏱ Estimated time' || E'\n' || v_en);
   exception when others then raise warning 'cook eta notify failed: %', sqlerrm;   -- 안내가 실패해도 조리 시작은 막지 않음
   end;
   return new;
