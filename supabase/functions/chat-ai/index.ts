@@ -11,6 +11,7 @@ import { createClient } from "jsr:@supabase/supabase-js@2";
 import { riderEta, enforceEta, ETA_RULE } from "./eta.ts";
 import { busyReply, pendingAsk, timeReply } from "./staffroom.ts";
 import { isLinkTrouble, linkTrouble, LINK_EN, LINK_KO } from "./linkhelp.ts";
+import { earlierStop, isRouteAsk, routeAsk, routeText } from "./routehelp.ts";
 
 const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
 const MODEL = Deno.env.get("ANTHROPIC_CHAT_MODEL") || "claude-haiku-5-5";
@@ -206,6 +207,23 @@ async function linkHelp(dk: any, ref: string, msgs: any[], sig: string, state: a
   return json({ reply: tagged(reply), handoff: false, reason: "링크 복사 안내" });
 }
 
+// 🗺 "기사님이 다른 데로 가요" 문의 — 묶음 배달 중일 때만 정해진 설명 (사장님 12/25, routehelp.ts)
+async function routeHelp(dk: any, ref: string, msgs: any[], sig: string, state: any) {
+  const hit = routeAsk(msgs, isAck);
+  if (!hit) return null;
+  const { data: own } = await sb.rpc("dk_find_order", { p_dk: ref });
+  if (!(await earlierStop(sb, own))) return null;
+  const t = routeText(), reply = "🤖 " + (HANGUL.test(hit.ask.text) ? t.ko : t.en);
+  if (dk.dry) return json({ dry: true, reply: tagged(reply), others: hit.others.length, why: "묶음 배달 안내" });
+  await sb.from("ai_dk_state").upsert({ ref, last_sig: sig, replied_at: new Date().toISOString(), paused_until: state?.paused_until ?? null, updated_at: new Date().toISOString() });
+  if (hit.others.length) {   // 다른 말도 있으면 직원이 놓치지 않게 알림
+    const x = hit.others.map((m: any) => m.img ? "[사진]" : m.text).join(" / ");
+    try { await sb.rpc("push_send", { p_title: "🙋 배달K 채팅 — 직원 확인 필요", p_body: `#${ref} ${dk.name || ""}: ${x.slice(0, 80)}`, p_tag: "aidk-" + ref, p_kind: "msg" }); } catch (_) { /* 무시 */ }
+  }
+  await log({ dk_ref: ref, action: "replied", reason: "🗺 다른 목적지 문의 → 묶음 배달 안내 (자동)" });
+  return json({ reply: tagged(reply), handoff: false, reason: "묶음 배달 안내" });
+}
+
 // 🛵 배달K 모드: 확장 프로그램이 읽은 대화 → 답장 (보내기는 확장 프로그램이)
 async function handleDk(req: Request, dk: any) {
   const { data: cfg } = await sb.from("dk_inbox_cfg").select("key").eq("id", 1).single();
@@ -230,6 +248,11 @@ async function handleDk(req: Request, dk: any) {
   // 🔗 예외: "링크가 안 눌려요" → 복사해서 열어 달라는 정해진 안내 (사장님 12/24, linkhelp.ts)
   if (!dk.test && kind === "orders" && msgs.some(isLinkTrouble)) {
     const r = await linkHelp(dk, ref, msgs, sig, state);
+    if (r) return r;
+  }
+  // 🗺 예외: "다른 데로 가요" → 묶음 배달 설명 (사장님 12/25, routehelp.ts)
+  if (!dk.test && kind === "orders" && msgs.some(isRouteAsk)) {
+    const r = await routeHelp(dk, ref, msgs, sig, state);
     if (r) return r;
   }
   // ⏱ 예외: 시간 질문에 직원이 약 30초 답이 없으면 그 질문에만 정해진 시간 안내 (사장님 12/23, staffroom.ts)
@@ -352,6 +375,19 @@ Deno.serve(async (req) => {
     await sb.from("chat_threads").update({ last_at: new Date().toISOString(), last_preview: ("🤖 " + ko).slice(0, 80), cust_unread: (th.cust_unread || 0) + 1 }).eq("id", thread_id);
     await log({ thread_id, msg_id, action: "replied", reason: "💱 한국돈 결제 → GLN 안내 (자동)" });
     return json({ ok: true, handoff: false, reply: ko, reply_en: en, reason: "krw" });
+  }
+
+  // 🗺 "다른 데로 가요" → 묶음 배달 설명 바로 (사장님 12/25, routehelp.ts)
+  if (th.order_id && !dry && isRouteAsk({ side: "cust", text: last.body || "", tr: last.body_en || "" })) {
+    const seen = [...(msgs || [])].reverse().map((m: any) => ({ side: m.sender === "cust" ? "cust" : "store", text: m.body || "", tr: m.body_en || "", img: !!m.image }));
+    const { data: o } = await sb.from("orders").select("*").eq("id", th.order_id).single();
+    if (routeAsk(seen, isAck) && await earlierStop(sb, o)) {
+      const { ko, en } = routeText();
+      await sb.from("chat_messages").insert({ thread_id, sender: "bot", ai: true, body: "🤖 " + ko, body_en: "🤖 " + en });
+      await sb.from("chat_threads").update({ last_at: new Date().toISOString(), last_preview: ("🤖 " + ko).slice(0, 80), cust_unread: (th.cust_unread || 0) + 1 }).eq("id", thread_id);
+      await log({ thread_id, msg_id, action: "replied", reason: "🗺 다른 목적지 문의 → 묶음 배달 안내 (자동)" });
+      return json({ ok: true, handoff: false, reply: ko, reply_en: en, reason: "route" });
+    }
   }
 
   const menu = await loadMenu();
