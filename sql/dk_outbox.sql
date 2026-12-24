@@ -70,6 +70,7 @@ begin
     case when coalesce(trim(p_en), '') = '' then p_en else p_en || c[2] end, true);
 end $$;
 
+-- 🏷 보낼 때 맨 아래에 [🤖 자동응답] 표시 (사장님 12/25) — 저장된 body 는 그대로라 중복 확인에 영향 없음
 -- 확장 프로그램이 보낼 것 가져가기 (2분 안에 다시 안 가져가게 잠금, 20번 실패하면 포기)
 create or replace function public.dk_outbox_take(p_key text) returns jsonb
 language plpgsql security definer set search_path = public as $$
@@ -87,7 +88,7 @@ begin
   u as (
     update public.dk_outbox d set taken_at = now(), tries = d.tries + 1 from t where d.id = t.id
     returning d.id, d.dk_ref, d.body, d.created_at)
-  select coalesce(jsonb_agg(jsonb_build_object('id', id, 'ref', dk_ref, 'body', body) order by created_at), '[]'::jsonb)
+  select coalesce(jsonb_agg(jsonb_build_object('id', id, 'ref', dk_ref, 'body', body || E'\n[🤖 자동응답]') order by created_at), '[]'::jsonb)
     into v_res from u;
   return v_res;
 end $$;

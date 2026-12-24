@@ -139,6 +139,10 @@ function orderSummary(o: any) {
   ].filter(Boolean).join("\n");
 }
 const HANGUL = /[가-힣]/;
+// 🏷 배달K로 나가는 자동 답장 맨 아래 표시 (사장님 12/25). 맨 앞에 두면 확장 프로그램의 전송 확인(앞 12글자)·🤖 구분이 어긋나서 아래에 둠. 웹 채팅은 화면이 "🤖 자동응답"을 붙임
+const AUTO_TAG = "[🤖 자동응답]";
+const tagged = (t: string) => `${t}\n${AUTO_TAG}`;
+const untag = (t: unknown) => String(t || "").replaceAll(AUTO_TAG, "").trim();
 // 🤫 대답만 하는 메시지 ("네", "감사합니다", "ok", 👍 …) — AI 부르지 않고 그냥 넘어감 (사장님 12/13)
 const ACK = /^(네+|넵+|넹+|녜|예+|응+|웅+|ㅇㅇ+|ㅇㅋ+|ㅇㅋㅇㅋ|오케이|오키|넵넵|네네+|알겠(어요|습니다|음)|알았어요|확인(했어요|했습니다|요)?|감사(합니다|해요|요)|고맙습니다|고마워요|수고하세요|수고하셨습니다|ok(ay|ie)?|k+|noted|sure|thanks?|thank\s*(you|u)|ty|tnx|salamat|sige|opo|oo|po|noted po)([\s,.!~^]*(네|감사합니다|po|salamat|thank you|ok))*$/i;
 function isAck(t: string) {
@@ -176,14 +180,14 @@ async function staffRoomTime(dk: any, ref: string, kind: string, msgs: any[], si
   const a = timeReply(own, await cookingAhead(own), await riderEta(sb, own));
   const reply = a ? "🤖 " + (HANGUL.test(ask.text) ? a.ko : a.en) : "";
   if (!a || msgs.some((m: any) => m.side === "store" && m.text.trim() === reply)) return json({ skip: "staff" });   // 같은 안내는 한 번만
-  if (dk.dry) return json({ dry: true, reply, handoff: a.handoff, others: others.length, why: a.why });
+  if (dk.dry) return json({ dry: true, reply: tagged(reply), handoff: a.handoff, others: others.length, why: a.why });
   await sb.from("ai_dk_state").upsert({ ref, last_sig: sig, replied_at: new Date().toISOString(), paused_until: state?.paused_until ?? null, updated_at: new Date().toISOString() });
   if (a.handoff || others.length) {   // 시간 말고 다른 말도 있으면 직원이 놓치지 않게 알림
     const t = others.length ? others.map((m: any) => m.img ? "[사진]" : m.text).join(" / ") : ask.text;
     try { await sb.rpc("push_send", { p_title: "🙋 배달K 채팅 — 직원 확인 필요", p_body: `#${ref} ${dk.name || ""}: ${t.slice(0, 80)}`, p_tag: "aidk-" + ref, p_kind: "msg" }); } catch (_) { /* 무시 */ }
   }
   await log({ dk_ref: ref, action: a.handoff ? "handoff" : "replied", reason: `⏱ 직원 답 없음 → 시간 안내 (자동) · ${a.why}` });
-  return json({ reply, handoff: a.handoff, reason: a.why });
+  return json({ reply: tagged(reply), handoff: a.handoff, reason: a.why });
 }
 
 // 🔗 링크가 안 눌린다는 문의 — 해당 없으면 null (dry 면 보내기·기록·알림 없이 결과만)
@@ -192,14 +196,14 @@ async function linkHelp(dk: any, ref: string, msgs: any[], sig: string, state: a
   const hit = linkTrouble(msgs, isAck, String(own?.tracking_url || ""));
   if (!hit) return null;
   const reply = "🤖 " + (HANGUL.test(hit.ask.text) ? LINK_KO : LINK_EN);
-  if (dk.dry) return json({ dry: true, reply, others: hit.others.length, why: "링크 복사 안내" });
+  if (dk.dry) return json({ dry: true, reply: tagged(reply), others: hit.others.length, why: "링크 복사 안내" });
   await sb.from("ai_dk_state").upsert({ ref, last_sig: sig, replied_at: new Date().toISOString(), paused_until: state?.paused_until ?? null, updated_at: new Date().toISOString() });
   if (hit.others.length) {   // 링크 말고 다른 말도 있으면 직원이 놓치지 않게 알림
     const t = hit.others.map((m: any) => m.img ? "[사진]" : m.text).join(" / ");
     try { await sb.rpc("push_send", { p_title: "🙋 배달K 채팅 — 직원 확인 필요", p_body: `#${ref} ${dk.name || ""}: ${t.slice(0, 80)}`, p_tag: "aidk-" + ref, p_kind: "msg" }); } catch (_) { /* 무시 */ }
   }
   await log({ dk_ref: ref, action: "replied", reason: "🔗 링크 안 눌림 → 복사 안내 (자동)" });
-  return json({ reply, handoff: false, reason: "링크 복사 안내" });
+  return json({ reply: tagged(reply), handoff: false, reason: "링크 복사 안내" });
 }
 
 // 🛵 배달K 모드: 확장 프로그램이 읽은 대화 → 답장 (보내기는 확장 프로그램이)
@@ -212,7 +216,7 @@ async function handleDk(req: Request, dk: any) {
   const ref = String(dk.ref || "").replace(/\D/g, "");
   const kind = dk.kind === "orders" ? "orders" : "questions";
   const msgs = (Array.isArray(dk.messages) ? dk.messages : []).slice(-16)
-    .map((m: any) => ({ side: m.side === "store" ? "store" : "cust", text: String(m.text || "").slice(0, 600), tr: String(m.tr || "").slice(0, 600), img: !!m.img }));
+    .map((m: any) => ({ side: m.side === "store" ? "store" : "cust", text: untag(m.text).slice(0, 600), tr: untag(m.tr).slice(0, 600), img: !!m.img }));
   const last = msgs[msgs.length - 1];
   if (!ref || !last || last.side !== "cust") return json({ skip: "not customer" });
   if (last.img || !last.text.trim()) return json({ skip: "photo" });
@@ -246,7 +250,7 @@ async function handleDk(req: Request, dk: any) {
       try { await sb.rpc("push_send", { p_title: "💱 배달K 한국돈 결제 — QR 보내주세요", p_body: `#${ref} ${dk.name || ""}: ${last.text.slice(0, 60)}`, p_tag: "aidk-" + ref, p_kind: "msg" }); } catch (_) { /* 무시 */ }
     }
     await log({ dk_ref: ref, action: "handoff", reason: "💱 한국돈 결제 → GLN 안내 (자동)" });
-    return json({ reply: "🤖 " + reply, handoff: true, reason: "💱 한국돈 결제 — 가게 QR 보내기" });
+    return json({ reply: tagged("🤖 " + reply), handoff: true, reason: "💱 한국돈 결제 — 가게 QR 보내기" });
   }
 
   // 📞 손님이 보낸 필리핀 번호는 주문 메모에 저장 (기사님이 보게)
@@ -305,7 +309,7 @@ async function handleDk(req: Request, dk: any) {
       }
     }
     await log({ dk_ref: ref, action: handoff ? "handoff" : "replied", reason: out.reason || null, model: MODEL, in_tokens: usage.input_tokens, out_tokens: usage.output_tokens });
-    return json({ reply: "🤖 " + reply, handoff, reason: out.reason || null, eta: eta?.mode || null });
+    return json({ reply: tagged("🤖 " + reply), handoff, reason: out.reason || null, eta: eta?.mode || null });
   } catch (e) {
     await log({ dk_ref: ref, action: "error", reason: String(e).slice(0, 500), model: MODEL });
     return json({ error: String(e) }, 500);
