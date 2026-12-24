@@ -10,6 +10,7 @@
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { riderEta, enforceEta, ETA_RULE } from "./eta.ts";
 import { pendingAsk, timeReply } from "./staffroom.ts";
+import { isLinkTrouble, linkTrouble, LINK_EN, LINK_KO } from "./linkhelp.ts";
 
 const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
 const MODEL = Deno.env.get("ANTHROPIC_CHAT_MODEL") || "claude-haiku-5-5";
@@ -190,6 +191,22 @@ async function staffRoomTime(dk: any, ref: string, kind: string, msgs: any[], si
   return json({ reply, handoff: a.handoff, reason: a.why });
 }
 
+// 🔗 링크가 안 눌린다는 문의 — 해당 없으면 null (dry 면 보내기·기록·알림 없이 결과만)
+async function linkHelp(dk: any, ref: string, msgs: any[], sig: string, state: any) {
+  const { data: own } = await sb.rpc("dk_find_order", { p_dk: ref });
+  const hit = linkTrouble(msgs, isAck, String(own?.tracking_url || ""));
+  if (!hit) return null;
+  const reply = "🤖 " + (HANGUL.test(hit.ask.text) ? LINK_KO : LINK_EN);
+  if (dk.dry) return json({ dry: true, reply, others: hit.others.length, why: "링크 복사 안내" });
+  await sb.from("ai_dk_state").upsert({ ref, last_sig: sig, replied_at: new Date().toISOString(), paused_until: state?.paused_until ?? null, updated_at: new Date().toISOString() });
+  if (hit.others.length) {   // 링크 말고 다른 말도 있으면 직원이 놓치지 않게 알림
+    const t = hit.others.map((m: any) => m.img ? "[사진]" : m.text).join(" / ");
+    try { await sb.rpc("push_send", { p_title: "🙋 배달K 채팅 — 직원 확인 필요", p_body: `#${ref} ${dk.name || ""}: ${t.slice(0, 80)}`, p_tag: "aidk-" + ref, p_kind: "msg" }); } catch (_) { /* 무시 */ }
+  }
+  await log({ dk_ref: ref, action: "replied", reason: "🔗 링크 안 눌림 → 복사 안내 (자동)" });
+  return json({ reply, handoff: false, reason: "링크 복사 안내" });
+}
+
 // 🛵 배달K 모드: 확장 프로그램이 읽은 대화 → 답장 (보내기는 확장 프로그램이)
 async function handleDk(req: Request, dk: any) {
   const { data: cfg } = await sb.from("dk_inbox_cfg").select("key").eq("id", 1).single();
@@ -211,6 +228,11 @@ async function handleDk(req: Request, dk: any) {
   if (!dk.test && state?.last_sig === sig) return json({ skip: "done" });
   // 직원이 이 방에서 직접 답한 적이 있으면 (🤖·배달K 자동 안내 말고) AI는 빠짐 (사장님 12/2)
   const staffMsg = msgs.filter((m: any) => m.side === "store" && (m.img || !/^(🤖|🔔|📞|📩|📋|🍳|🚚|💁|🛵|빨통 배달 위치 확인|문의를 종료)/.test(m.text))).pop();
+  // 🔗 예외: "링크가 안 눌려요" → 복사해서 열어 달라는 정해진 안내 (사장님 12/24, linkhelp.ts)
+  if (!dk.test && kind === "orders" && msgs.some(isLinkTrouble)) {
+    const r = await linkHelp(dk, ref, msgs, sig, state);
+    if (r) return r;
+  }
   // ⏱ 예외: 시간 질문에 직원이 약 30초 답이 없으면 그 질문에만 정해진 시간 안내 (사장님 12/23, staffroom.ts)
   if (!dk.test && staffMsg) return await staffRoomTime(dk, ref, kind, msgs, sig, state);
   if (isAck(last.text)) {   // 🤫 "네"·"감사합니다" 등 대답만 → 답장 안 함 (사장님 12/13)
