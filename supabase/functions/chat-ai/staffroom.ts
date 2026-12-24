@@ -1,6 +1,6 @@
 // ⏱ 직원이 이미 답한 배달K 방이라도, 손님이 시간을 물었는데 직원이 약 30초 안에 답하지 않으면
 //    그 질문에만 AI가 정해진 시간 안내를 보냄 (사장님 12/23). 30초 대기는 확장 프로그램(chatbot.js)이 함.
-// - 문구는 AI 가 짓지 않고 정해진 것만: 앞 주문 조리중 → 50분 이상 · 내 주문 조리중 → 20~30분 · 배달중 → 기사 GPS
+// - 문구는 AI 가 짓지 않고 정해진 것만: 앞 주문 1개 조리중 → 40분 · 2개부터 → 50분 (사장님 12/24, busyReply) · 내 주문 조리중 → 20~30분 · 배달중 → 기사 GPS
 // - 시간 질문이 아니거나 답할 근거가 없으면 null → 지금까지처럼 AI 는 빠짐
 const TIME_ASK = /얼마나\s*(더\s*)?(걸|남|기다|오래)|몇\s*분|몇\s*시|언제|오래\s*걸|how\s*(much\s*)?long|how\s*many\s*min|what\s*time|\beta\b|\bwhen\b.*(arriv|com(e|ing)|deliver|ready|here|food|order)|gaano.*(katagal|tagal)|matagal\s*pa|anong\s*oras|kailan/i;
 const NOT_ORDER_TIME = /영업|오픈|마감|문\s*(열|닫)|\b(open|close|closing)\b|예약/i;   // 영업시간·예약 문의는 직원에게
@@ -17,6 +17,15 @@ export function pendingAsk(msgs: Msg[], isAck: (t: string) => boolean) {
   return { ask, others };
 }
 
+// 🍳 앞에서 조리 중인 주문 수 → 안내 문구 (사장님 12/24: 1개 = 40분 고정, 2개부터 = 개수 + 50분 정도). 웹 채팅·배달K 공통
+export function busyReply(ahead: number) {
+  const min = ahead === 1 ? 40 : 50;
+  return {
+    ko: `현재 앞에 주문이 ${ahead}개 있어요. ${min}분 정도 걸릴 것 같아요. 최대한 빨리 조리 후 보내드릴게요. 기다려 주셔서 감사합니다 🙏`,
+    en: `There ${ahead === 1 ? "is 1 order" : `are ${ahead} orders`} ahead of yours right now, so it should take about ${min} minutes. We'll cook and send it out as fast as we can. Thank you for waiting 🙏`,
+  };
+}
+
 export function timeReply(own: any, ahead: number, eta: any): { ko: string; en: string; handoff: boolean; why: string } | null {
   if (!own || own.order_type === "pickup" || own.scheduled_at) return null;
   if (eta?.mode === "live") {
@@ -29,8 +38,7 @@ export function timeReply(own: any, ahead: number, eta: any): { ko: string; en: 
     en: "We'll check where the rider is right away — a staff member will reply shortly. Thank you for waiting 🙏", handoff: true, why: `도착 시간 문의 · ${eta.why}` };
   if (eta || own.status !== "confirmed" || own.cooked_at) return null;
   return ahead > 0
-    ? { ko: "현재 앞에 주문이 있어서 50분 이상 걸릴 것 같아요. 최대한 빨리 조리 후 보내드릴게요. 기다려 주셔서 감사합니다 🙏",
-        en: "We have orders ahead of yours right now, so it may take 50 minutes or more. We'll cook and send it out as fast as we can. Thank you for waiting 🙏", handoff: false, why: `앞 주문 ${ahead}건 조리중` }
+    ? { ...busyReply(ahead), handoff: false, why: `앞 주문 ${ahead}건 조리중` }
     : { ko: "현재 조리 중입니다. 20~30분 정도 걸릴 것 같아요. 기다려 주셔서 감사합니다 🙏",
         en: "Your order is being cooked now. It should take about 20–30 minutes. Thank you for waiting 🙏", handoff: false, why: "조리중 · 앞 주문 없음" };
 }
