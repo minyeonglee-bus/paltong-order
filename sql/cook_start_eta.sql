@@ -4,8 +4,8 @@
 --   ※ 시간(분)은 chat-ai 의 busyReply (staffroom.ts) 와 같아야 함 — 바꿀 때 같이 바꾸기
 -- 제외: 픽업·매장 테이블·예약 주문, 전화 등 채팅이 없는 주문. 첫 줄이 늘 같아서 chat_bot_post2 가 주문당 한 번만 보냄
 -- 앞에서 조리 중인 주문 수 — 자동 안내(아래 트리거)와 chat-ai(cookingAhead)가 같이 씀 (사장님 12/25: 매장 테이블도 포함)
--- 배달K·웹·전화: 조리중이고 조리완료 전 (3시간 안) · 테이블: 음식(주류·음료, 서비스 메뉴 제외)이 들어간 지 30분 안
---   테이블은 조리완료를 누르지 않아서 시간으로 셈. 30분 = 배달 주문 조리 시간 중간값(29분, 최근 14일)
+-- 배달K·웹·전화: 조리중이고 조리완료 전 (3시간 안) · 테이블: 음식(주류·음료, 서비스 메뉴 제외)이 들어간 지 10분 안
+--   테이블은 조리완료를 누르지 않아서 시간으로 셈. 10분 = 사장님이 정한 테이블 조리시간 (12/25)
 create or replace function public.cooking_ahead(p_order uuid default null) returns int
 language sql stable security definer set search_path = public as $$
   with own as (
@@ -24,7 +24,7 @@ language sql stable security definer set search_path = public as $$
        (o.order_prefix = 'T' and o.created_at > now() - interval '12 hours' and exists (
          select 1 from jsonb_array_elements(to_jsonb(o.items)) l
           cross join lateral (select coalesce(nullif(l->>'added_at', '')::timestamptz, o.created_at) as at) f
-          where f.at > now() - interval '30 minutes' and (own.before_at is null or f.at < own.before_at)
+          where f.at > now() - interval '10 minutes' and (own.before_at is null or f.at < own.before_at)
             and coalesce(l->>'svc', '') <> 'true' and coalesce(l->>'id', '') not in (select id from drinks where id is not null)))
      )
 $$;

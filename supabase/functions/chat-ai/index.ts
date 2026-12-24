@@ -96,7 +96,7 @@ async function loadMenu() {
   const status: Record<string, any> = {}; for (const r of ms || []) status[r.item_id] = r;
   return menuText(mc?.data || [], status);
 }
-// 🍳 이 손님보다 앞에서 조리 중인 주문 수 — DB 함수 cooking_ahead (sql/cook_start_eta.sql) 하나로 셈: 배달K·웹·전화 + 매장 테이블(음식 들어간 지 30분 안) (사장님 12/25)
+// 🍳 이 손님보다 앞에서 조리 중인 주문 수 — DB 함수 cooking_ahead (sql/cook_start_eta.sql) 하나로 셈: 배달K·웹·전화 + 매장 테이블(음식 들어간 지 10분 안) (사장님 12/25)
 const isCooking = (o: any) => o?.status === "confirmed" && !o.cooked_at;
 async function cookingAhead(own: any = null) {
   const { data, error } = await sb.rpc("cooking_ahead", { p_order: own?.id ?? null });
