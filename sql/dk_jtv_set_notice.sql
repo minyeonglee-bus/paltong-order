@@ -16,8 +16,8 @@ begin
   begin
     if public.is_jtv_at(new.lat, new.lng) then
       perform public.chat_bot_post2(new.id,
-        E'🎤 주문웹에서는 JTV용 세트메뉴를 확인하실 수 있어요!\n인터넷 주소창에 paltong-order.com',
-        E'🎤 You can see our JTV set menus on our order website!\nGo to paltong-order.com');
+        E'🎤 주문웹에서는 JTV용 세트메뉴를 확인하실 수 있어요!\npaltong-order.com',
+        E'🎤 You can see our JTV set menus on our order website!\npaltong-order.com');
     end if;
   exception when others then raise warning 'jtv set notify failed: %', sqlerrm;   -- 안내가 실패해도 주문 확인은 막지 않음
   end;
