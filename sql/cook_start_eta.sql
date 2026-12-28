@@ -2,6 +2,7 @@
 -- 배달K·웹 배달 주문이 조리중(confirmed)이 되는 순간 손님 채팅에 한 번 보냄 (직원 버튼·입금 확인·배달K 동기화 모두)
 -- 앞에서 조리 중인 주문 0개 = 20~30분 · 1개 = 40분 · 2개 = 50분 · 그 뒤로 1개마다 +10분
 --   ※ 시간(분)은 chat-ai 의 busyReply (staffroom.ts) 와 같아야 함 — 바꿀 때 같이 바꾸기
+-- 제목 [조리시간안내] · 조리 시간만이고 배달 시간은 별도라고 알림 (사장님 12/29, 40분을 도착 시간으로 오해한 DK-19)
 -- 제외: 픽업·매장 테이블·예약 주문, 전화 등 채팅이 없는 주문. 첫 줄이 늘 같아서 chat_bot_post2 가 주문당 한 번만 보냄
 -- 앞에서 조리 중인 주문 수 — 자동 안내(아래 트리거)와 chat-ai(cookingAhead)가 같이 씀 (사장님 12/25: 매장 테이블도 포함)
 -- 배달K·웹·전화: 조리중이고 조리완료 전 (3시간 안) · 테이블: 음식(주류·음료, 서비스 메뉴 제외)이 들어간 지 10분 안
@@ -42,17 +43,17 @@ begin
   begin
     n := public.cooking_ahead(new.id);
     if n = 0 then
-      v_ko := '20~30분 정도 걸릴 것 같아요. 기다려 주셔서 감사합니다 🙏';
-      v_en := 'It should take about 20–30 minutes. Thank you for waiting 🙏';
+      v_ko := '조리에 20~30분 정도 걸릴 것 같아요. 배달 시간은 별도이며, 거리와 교통 상황에 따라 달라요. 기다려 주셔서 감사합니다 🙏';
+      v_en := 'Cooking should take about 20–30 minutes. Delivery time is separate and depends on distance and traffic. Thank you for waiting 🙏';
     else
-      v_ko := format('현재 앞에 주문이 %s개 있어요. %s분 정도 걸릴 것 같아요. 최대한 빨리 조리 후 보내드릴게요. 기다려 주셔서 감사합니다 🙏', n, 30 + 10 * n);
-      v_en := format('There %s ahead of yours right now, so it should take about %s minutes. We''ll cook and send it out as fast as we can. Thank you for waiting 🙏',
+      v_ko := format('현재 앞에 주문이 %s개 있어요. 조리에 %s분 정도 걸릴 것 같아요. 배달 시간은 별도이며, 거리와 교통 상황에 따라 달라요. 최대한 빨리 조리해서 보내드릴게요. 기다려 주셔서 감사합니다 🙏', n, 30 + 10 * n);
+      v_en := format('There %s ahead of yours right now, so cooking should take about %s minutes. Delivery time is separate and depends on distance and traffic. We''ll cook and send it out as fast as we can. Thank you for waiting 🙏',
                      case when n = 1 then 'is 1 order' else 'are ' || n || ' orders' end, 30 + 10 * n);
     end if;
     -- "조리를 시작" 안내는 배달K·웹에서 따로 나가므로 시간만
     perform public.chat_bot_post2(new.id,
-      '⏱ 예상 시간 안내' || E'\n' || v_ko,
-      '⏱ Estimated time' || E'\n' || v_en);
+      '[조리시간안내]' || E'\n' || v_ko,
+      '[Cooking time]' || E'\n' || v_en);
   exception when others then raise warning 'cook eta notify failed: %', sqlerrm;   -- 안내가 실패해도 조리 시작은 막지 않음
   end;
   return new;

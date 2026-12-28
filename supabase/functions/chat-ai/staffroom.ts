@@ -21,8 +21,8 @@ export function pendingAsk(msgs: Msg[], isAck: (t: string) => boolean) {
 export function busyReply(ahead: number) {
   const min = 30 + 10 * ahead;
   return {
-    ko: `현재 앞에 주문이 ${ahead}개 있어요. ${min}분 정도 걸릴 것 같아요. 최대한 빨리 조리 후 보내드릴게요. 기다려 주셔서 감사합니다 🙏`,
-    en: `There ${ahead === 1 ? "is 1 order" : `are ${ahead} orders`} ahead of yours right now, so it should take about ${min} minutes. We'll cook and send it out as fast as we can. Thank you for waiting 🙏`,
+    ko: `현재 앞에 주문이 ${ahead}개 있어요. 조리에 ${min}분 정도 걸릴 것 같아요. 배달 시간은 별도이며, 거리와 교통 상황에 따라 달라요. 최대한 빨리 조리해서 보내드릴게요. 기다려 주셔서 감사합니다 🙏`,
+    en: `There ${ahead === 1 ? "is 1 order" : `are ${ahead} orders`} ahead of yours right now, so cooking should take about ${min} minutes. Delivery time is separate and depends on distance and traffic. We'll cook and send it out as fast as we can. Thank you for waiting 🙏`,
   };
 }
 
@@ -39,6 +39,6 @@ export function timeReply(own: any, ahead: number, eta: any): { ko: string; en: 
   if (eta || own.status !== "confirmed" || own.cooked_at) return null;
   return ahead > 0
     ? { ...busyReply(ahead), handoff: false, why: `앞 주문 ${ahead}건 조리중` }
-    : { ko: "현재 조리 중입니다. 20~30분 정도 걸릴 것 같아요. 기다려 주셔서 감사합니다 🙏",
-        en: "Your order is being cooked now. It should take about 20–30 minutes. Thank you for waiting 🙏", handoff: false, why: "조리중 · 앞 주문 없음" };
+    : { ko: "현재 조리 중입니다. 조리에 20~30분 정도 걸릴 것 같아요. 배달 시간은 별도이며, 거리와 교통 상황에 따라 달라요. 기다려 주셔서 감사합니다 🙏",
+        en: "Your order is being cooked now. Cooking should take about 20–30 minutes. Delivery time is separate and depends on distance and traffic. Thank you for waiting 🙏", handoff: false, why: "조리중 · 앞 주문 없음" };
 }
