@@ -1,6 +1,6 @@
 -- 🕗 마감 시간(7:50~8:00)에 들어온 배달K 배달 주문에 조리시간 안내를 바로 자동으로 보냄 (사장님 12/29 "늘 이 시간대 주문은 같은 대처로")
 -- - 이 시간엔 우리 앱에 주문을 등록할 수 없어 안내가 늦어지므로, 배달K 주문이 접수함(dk_inbox)에 들어오는 순간 보냄
--- - 시간은 주문 들어온 시각 기준 (앞 주문 0개 = 20~30분, 1개마다 +10분) · [🤖 자동응답] 표시됨
+-- - 시간은 주문 들어온 시각 기준 (앞 주문 0개 = 치킨 35분, 그 외 20~30분, 1개마다 +10분) · [🤖 자동응답] 표시됨
 -- - 8시 뒤 등록할 때 [조리시간안내] 가 또 나가지 않음 (bot_notice_once.sql 의 chat_bot_post2 가 dk_ref 로도 확인)
 -- - in_closing_window 를 따르므로 마감 시간이 없어지는 2027-01-02 부터는 저절로 멈춤
 create or replace function public.dk_inbox_closing_notice() returns trigger
@@ -12,7 +12,10 @@ begin
   -- 앞 주문: 조리 중인 주문 + 마감 시간이라 아직 등록 못 한 다른 배달K 주문
   n := public.cooking_ahead(null) + (select count(*) from public.dk_inbox i
         where i.id <> new.id and i.status = 'new' and i.dk_id is not null and i.created_at < new.created_at and i.created_at > new.created_at - interval '1 hour');
-  if n = 0 then
+  if n = 0 and exists (select 1 from regexp_split_to_table(coalesce(new.body, ''), E'\n') t   -- 🍗 메뉴 줄("이름 770 ₱ x 1")에 치킨이 있으면 35분 (사장님 12/29)
+        where t ~ '₱\s*x\s*\d+' and t ~ '치킨|통구이' and t !~ '치킨\s*무|소스\s*추가|치킨\s*소스') then
+    v_when := format('조리에 35분 정도 걸려서, %s쯤 완성될 것 같아요.', to_char(l + interval '35 minutes', 'FMHH24"시" MI"분"'));
+  elsif n = 0 then
     v_when := format('조리에 20~30분 정도 걸려서, %s~%s쯤 완성될 것 같아요.', to_char(l + interval '20 minutes', 'FMHH24"시" MI"분"'), to_char(l + interval '30 minutes', 'FMHH24"시" MI"분"'));
   else
     v_when := format('앞에 주문이 %s개 있어 조리에 %s분 정도 걸려서, %s쯤 완성될 것 같아요.', n, 30 + 10 * n, to_char(l + make_interval(mins => 30 + 10 * n), 'FMHH24"시" MI"분"'));

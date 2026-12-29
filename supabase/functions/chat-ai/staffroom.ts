@@ -1,6 +1,6 @@
 // ⏱ 직원이 이미 답한 배달K 방이라도, 손님이 시간을 물었는데 직원이 약 30초 안에 답하지 않으면
 //    그 질문에만 AI가 정해진 시간 안내를 보냄 (사장님 12/23). 30초 대기는 확장 프로그램(chatbot.js)이 함.
-// - 문구는 AI 가 짓지 않고 정해진 것만: 앞 주문 1개 조리중 → 40분 · 2개 → 50분 · 3개부터 1개마다 +10분 (사장님 12/24, busyReply) · 내 주문 조리중 → 20~30분 · 배달중 → 기사 GPS
+// - 문구는 AI 가 짓지 않고 정해진 것만: 앞 주문 1개 조리중 → 40분 · 2개 → 50분 · 3개부터 1개마다 +10분 (사장님 12/24, busyReply) · 내 주문 조리중 → 치킨 35분, 그 외 20~30분 (12/29, soloReply) · 배달중 → 기사 GPS
 // - 시간 질문이 아니거나 답할 근거가 없으면 null → 지금까지처럼 AI 는 빠짐
 const TIME_ASK = /얼마나\s*(더\s*)?(걸|남|기다|오래)|몇\s*분|몇\s*시|언제|오래\s*걸|how\s*(much\s*)?long|how\s*many\s*min|what\s*time|\beta\b|\bwhen\b.*(arriv|com(e|ing)|deliver|ready|here|food|order)|gaano.*(katagal|tagal)|matagal\s*pa|anong\s*oras|kailan/i;
 const NOT_ORDER_TIME = /영업|오픈|마감|문\s*(열|닫)|\b(open|close|closing)\b|예약/i;   // 영업시간·예약 문의는 직원에게
@@ -26,6 +26,20 @@ export function busyReply(ahead: number) {
   };
 }
 
+// 🍗 치킨(뼈·순살·후라이드·영계통구이)은 조리 35분 기준 (사장님 12/29: 영계통구이 7:55 주문 → 8:30 완료). DB 함수 has_chicken (sql/cook_start_eta.sql) 과 같은 기준
+export const CHICKEN_MIN = 35;
+const CHICKEN_IDS = ["chicken_bone", "chicken_boneless", "chicken_boneless_fried", "tonggu"];
+export const hasChicken = (o: any) => (Array.isArray(o?.items) ? o.items : []).some((l: any) => CHICKEN_IDS.includes(l?.id)
+  || (/치킨|통구이/.test(l?.name || "") && !/치킨\s*무|소스\s*추가|치킨\s*소스/.test(l?.name || "")));
+// 앞 주문이 없고 본인 주문이 조리 중일 때의 문구. 웹 채팅·배달K 공통
+export function soloReply(own: any) {
+  const c = hasChicken(own);
+  return {
+    ko: `현재 조리 중입니다. 조리에 ${c ? CHICKEN_MIN : "20~30"}분 정도 걸릴 것 같아요. 배달 시간은 별도이며, 거리와 교통 상황에 따라 달라요. 기다려 주셔서 감사합니다 🙏`,
+    en: `Your order is being cooked now. Cooking should take about ${c ? CHICKEN_MIN : "20–30"} minutes. Delivery time is separate and depends on distance and traffic. Thank you for waiting 🙏`,
+  };
+}
+
 export function timeReply(own: any, ahead: number, eta: any): { ko: string; en: string; handoff: boolean; why: string } | null {
   if (!own || own.order_type === "pickup" || own.scheduled_at) return null;
   if (eta?.mode === "live") {
@@ -39,6 +53,5 @@ export function timeReply(own: any, ahead: number, eta: any): { ko: string; en: 
   if (eta || own.status !== "confirmed" || own.cooked_at) return null;
   return ahead > 0
     ? { ...busyReply(ahead), handoff: false, why: `앞 주문 ${ahead}건 조리중` }
-    : { ko: "현재 조리 중입니다. 조리에 20~30분 정도 걸릴 것 같아요. 배달 시간은 별도이며, 거리와 교통 상황에 따라 달라요. 기다려 주셔서 감사합니다 🙏",
-        en: "Your order is being cooked now. Cooking should take about 20–30 minutes. Delivery time is separate and depends on distance and traffic. Thank you for waiting 🙏", handoff: false, why: "조리중 · 앞 주문 없음" };
+    : { ...soloReply(own), handoff: false, why: "조리중 · 앞 주문 없음" };
 }
