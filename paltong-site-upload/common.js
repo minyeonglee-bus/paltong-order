@@ -33,8 +33,8 @@ function applyMenuOverrides(ov){
 const manilaDay = d => new Date(d).toLocaleDateString("en-CA", { timeZone: "Asia/Manila" });
 /* 영업일 기준: 오전 8:00 ~ 다음날 오전 7:59 를 하루로 봄 (SQL 33단계와 같은 값) */
 const DAY_START_HOUR = 8;
-/* 🌙 2027-01-02부터 하루 = 00:00 ~ 24:00 (사장님 12/23 · SQL midnight_from() 과 같은 날짜) */
-const MIDNIGHT_FROM = "2027-01-02";
+/* 🌙 이 날짜부터 하루 = 00:00 ~ 24:00 (SQL midnight_from() 과 같은 날짜). 2026-12-30 사장님: 취소 → 08시 마감 유지 (9999 = 꺼짐) */
+const MIDNIGHT_FROM = "9999-12-30";
 const bizDay = d => { const m = manilaDay(d); return m >= MIDNIGHT_FROM ? m : manilaDay(new Date(d).getTime() - DAY_START_HOUR * 3600e3); };
 const dayPlus = (d, n) => manilaDay(new Date(d + "T12:00:00+08:00").getTime() + n * 864e5);
 /* 그날의 시간 범위 글자 */
@@ -302,7 +302,7 @@ const orderPrefix = o => o.order_prefix || (o.source === "dine" ? "T" : o.source
 const orderCode = o => `${orderPrefix(o)}-${o.order_no ?? ""}`;
 const isDine = o => o && o.source === "dine";
 /* 매일 오전 7:50 ~ 8:00 (마닐라) 마감 정산 시간 — 주문 받지 않음 (41단계, 서버에서도 막음) */
-const inClosingWindow = (at = Date.now()) => { const m = new Date(at + 8 * 3600e3), t = m.getUTCHours() * 60 + m.getUTCMinutes(); return manilaDay(at) < MIDNIGHT_FROM && t >= 470 && t < 480; };   // 1/2부터 중지 없음 (사장님 12/23)
+const inClosingWindow = (at = Date.now()) => { const m = new Date(at + 8 * 3600e3), t = m.getUTCHours() * 60 + m.getUTCMinutes(); return manilaDay(at) < MIDNIGHT_FROM && t >= 470 && t < 480; };   // 매일 중지 유지 (사장님 12/30)
 const isOnlinePay = code => code !== "cash";
 
 /* 옵션/항목 표시 */
