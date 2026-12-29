@@ -4411,12 +4411,21 @@ async function dkAutoCreate(x){
     return { id: r.id, code: `DK-${r.order_no}`, name: p.name || dkId, total: amount - pts + (pickup ? 0 : Math.round(+p.fee || 0)), mismatch: !!p.mismatch || items.some(l => !(l.unitPrice > 0)) };
   }catch(e){
     await api.dkInboxSet(x.id, "new").catch(() => {});
+    if(/closing_time/.test(String((e && e.message) || e))) return { wait: true };   // 마감 시간 → 8시에 다시 시도
     toast(L("배달K 주문 자동 등록 실패 — 📥 DK에서 직접 등록해 주세요: ", "DK auto-add failed — add it from 📥 DK: ") + PT.errMsg(e), 6000);
     return null;
   }
 }
+/* 🕗 마감 시간(7:50~8:00)에 온 주문은 그대로 뒀다가 8시가 되면 자동 등록 (사장님 12/29). 15초 여유 = 8시 정각 누락 점검과 겹치지 않게 */
+var dkHeld = new Set();
+const dkHoldNow = () => PT.inClosingWindow() || PT.inClosingWindow(Date.now() - 15000);
+function dkHold(x, first){
+  dkSeen.delete(x.id);   // '이미 본 주문'에서 빼서 20초마다 다시 확인
+  if(dkHeld.has(x.id)) return; dkHeld.add(x.id);
+  const d = dkParse(x);
+  if(!first) alarm("order", `📥 ${L("배달K 새 주문", "New DK order")}${d.id ? ` #${d.id}` : ""} — ${d.name || ""}${d.total ? ` · ${peso(d.total)}` : ""} — ${L("마감 시간: 조리 먼저 시작! 8시에 자동 등록돼요", "Closing time: START COOKING now — it will be added automatically at 8:00")}`, () => dkInboxModal());
+}
 async function loadDkInbox(first){
-  if(!dkReady) return;
   try{
     let list = await api.dkInboxList();
     for(const x of list){   // 그 사이 손으로 넣은 같은 DK 주문 → 조용히 정리
@@ -4429,7 +4438,9 @@ async function loadDkInbox(first){
     let made = 0;
     for(const x of fresh){ const d = dkParse(x);
       if(!SUB_WIN && !PT.DEMO && Date.now() - new Date(x.created_at) < 6 * 3600e3){   // 6시간 넘은 건 자동 등록 안 함 (📥 DK에서 직접)
+        if(dkHoldNow()){ dkHold(x, first); continue; }
         const r = await dkAutoCreate(x).catch(() => null);
+        if(r && r.wait){ dkHold(x, first); continue; }
         if(r && r.dup){ made++; continue; }
         if(r){ made++; alarm("order", `📥 ${L("배달K 새 주문", "New DK order")} ${r.code} — ${r.name} · ${peso(r.total)} — ${r.mismatch ? L("⚠️ 가격 확인 필요 · ", "⚠️ check prices · ") : ""}${L("메뉴 확인 후 조리 시작", "check menu, then start cooking")}`, goOrders("action")); continue; }
       }
@@ -4473,7 +4484,7 @@ async function dkInboxModal(){
   const ago = t => { const m = Math.round((Date.now() - new Date(t)) / 60000); return m < 1 ? L("방금", "just now") : m < 60 ? L(`${m}분 전`, `${m} min ago`) : m < 1440 ? L(`${Math.round(m / 60)}시간 전`, `${Math.round(m / 60)} h ago`) : L(`${Math.round(m / 1440)}일 전`, `${Math.round(m / 1440)} d ago`); };
   const ov = modal(`📥 ${L("배달K 자동 접수", "DK auto inbox")}`, `
     <div id="dkConn" class="hint" style="margin:0 0 10px"></div>
-    <p class="hint" style="margin:0 0 10px">${L("배달K 주문은 관리자 화면이 열려 있으면 메인 주문 목록 <b>주문대기</b>에 자동으로 들어가요. 여기 남은 건 자동 등록이 안 된 주문이에요 (6시간 넘음·오류). 메뉴 확인 후 조리를 시작하면 배달K도 <b>조리중</b>, 기사 출발·완료도 배달K에 자동으로 맞춰져요.", "DK orders go to <b>Needs action</b> on the main list automatically while an admin screen is open. Items left here weren't auto-added (older than 6 h or an error). Start cooking → DeliveryK moves to <b>Preparing</b>; rider pickup / done sync too.")}</p>
+    <p class="hint" style="margin:0 0 10px">${L("배달K 주문은 관리자 화면이 열려 있으면 메인 주문 목록 <b>주문대기</b>에 자동으로 들어가요. 여기 남은 건 자동 등록이 안 된 주문이에요 (6시간 넘음·오류). 오전 7:50~8:00 주문은 8시에 자동으로 등록돼요. 메뉴 확인 후 조리를 시작하면 배달K도 <b>조리중</b>, 기사 출발·완료도 배달K에 자동으로 맞춰져요.", "DK orders go to <b>Needs action</b> on the main list automatically while an admin screen is open. Items left here weren't auto-added (older than 6 h or an error). Orders from 7:50–8:00 AM are added automatically at 8:00. Start cooking → DeliveryK moves to <b>Preparing</b>; rider pickup / done sync too.")}</p>
     <div id="dkList"></div>
     <details class="card" id="dkSetup" style="margin-top:10px"><summary><b>⚙ ${L("연결 방법 (PC 크롬 · 한 번만)", "Setup (PC Chrome · once)")}</b></summary><div id="dkSetupBody" class="hint" style="line-height:1.7;margin-top:6px"></div></details>`, async () => true, L("닫기", "Close"));
   const paint = () => {
