@@ -9,7 +9,7 @@ begin
   if not found then return; end if;
   v_head := trim(split_part(coalesce(p_ko, ''), E'\n', 1));
   if v_head <> '' and v_head !~ '바뀌었어요' then
-    if exists (select 1 from public.dk_outbox where order_id = p_order and body like '🔔 ' || v_head || '%') then return; end if;
+    if exists (select 1 from public.dk_outbox where (order_id = p_order or (o.source = 'external' and o.channel = 'DK' and dk_ref = trim(o.cust_name))) and body like '🔔 ' || v_head || '%') then return; end if;
     select id into th from public.chat_threads where order_id = p_order;
     if th is not null and exists (select 1 from public.chat_messages where thread_id = th and sender = 'bot' and body like v_head || '%') then return; end if;
   end if;
