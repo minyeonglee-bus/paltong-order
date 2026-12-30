@@ -13,6 +13,7 @@ import { busyReply, CHICKEN_MIN, pendingAsk, soloReply, timeReply } from "./staf
 import { isLinkTrouble, linkTrouble, LINK_EN, LINK_KO } from "./linkhelp.ts";
 import { pointsLine, pointsNote } from "./krw.ts";
 import { earlierStop, isRouteAsk, routeAsk, routeText } from "./routehelp.ts";
+import { receivedAnswer } from "./receivedhelp.ts";
 
 const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
 const MODEL = Deno.env.get("ANTHROPIC_CHAT_MODEL") || "claude-haiku-5-5";
@@ -252,6 +253,21 @@ async function handleDk(req: Request, dk: any) {
   if (!dk.test && state?.last_sig === sig) return json({ skip: "done" });
   // 직원이 이 방에서 직접 답한 적이 있으면 (🤖·배달K 자동 안내 말고) AI는 빠짐 (사장님 12/2)
   const staffMsg = msgs.filter((m: any) => m.side === "store" && (m.img || !/^(🤖|🔔|📞|📩|📋|🍳|🚚|💁|🛵|빨통 배달 위치 확인|문의를 종료)/.test(m.text))).pop();
+  // 📦 예외: "받으셨을까요?" → "네/받았습니다" 면 등록된 방에 정해 둔 문구 한 번 (사장님 12/30, receivedhelp.ts)
+  if (!dk.test && receivedAnswer(msgs)) {
+    const now = new Date().toISOString();
+    if (dk.dry) {
+      const { data: r } = await sb.from("dk_received_replies").select("body").eq("ref", ref).is("used_at", null).gt("expires_at", now).maybeSingle();
+      if (r) return json({ dry: true, reply: tagged("🤖 " + r.body), why: "받음 확인 안내" });
+    } else {
+      const { data: r } = await sb.from("dk_received_replies").update({ used_at: now }).eq("ref", ref).is("used_at", null).gt("expires_at", now).select("body").maybeSingle();
+      if (r) {
+        await sb.from("ai_dk_state").upsert({ ref, last_sig: sig, replied_at: now, paused_until: state?.paused_until ?? null, updated_at: now });
+        await log({ dk_ref: ref, action: "replied", reason: "📦 받음 확인 → 웹사이트 안내 (자동)" });
+        return json({ reply: tagged("🤖 " + r.body), handoff: false, reason: "받음 확인 안내" });
+      }
+    }
+  }
   // 🔗 예외: "링크가 안 눌려요" → 복사해서 열어 달라는 정해진 안내 (사장님 12/24, linkhelp.ts)
   if (!dk.test && kind === "orders" && msgs.some(isLinkTrouble)) {
     const r = await linkHelp(dk, ref, msgs, sig, state);
