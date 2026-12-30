@@ -14,6 +14,7 @@ import { isLinkTrouble, linkTrouble, LINK_EN, LINK_KO } from "./linkhelp.ts";
 import { krwView, pointsLine, pointsNote } from "./krw.ts";
 import { earlierStop, isRouteAsk, routeAsk, routeText } from "./routehelp.ts";
 import { receivedAnswer } from "./receivedhelp.ts";
+import { deliveryCtx, deliveryNote, enforceQuote, feeTable } from "./delivery.ts";
 
 const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
 const MODEL = Deno.env.get("ANTHROPIC_CHAT_MODEL") || "claude-haiku-5-5";
@@ -171,8 +172,9 @@ async function sha(t: string) {
 
 const DK_NOTE = `
 THIS CHAT IS IN THE DELIVERYK (배달K) APP, not on our website:
-- The customer orders and pays inside the DeliveryK app. Prices, delivery fees and discounts in DeliveryK can differ from our website — do NOT quote the website prices or website delivery zones. For DeliveryK delivery fees, free delivery and minimum order amounts use ONLY "DeliveryK notes from the owner" in STORE INFO; if they do not cover it, say the exact delivery fee is shown in the DeliveryK app when they enter their address, and set handoff=true so staff can confirm. You may describe menu items and options.
+- The customer orders and pays inside the DeliveryK app. Prices, delivery fees and discounts in DeliveryK can differ from our website — do NOT quote the website prices or website delivery zones. For DeliveryK delivery fees, free delivery and minimum order amounts use ONLY the "DELIVERY FEES" line in STORE INFO and the "DELIVERY QUOTE" lines in ORDER (they override the delivery FAQ). You may describe menu items and options.
 - Do not send them to paltong-order.com to order.
+- DELIVERY QUESTIONS (owner rule 12/30): when the customer asks whether we deliver / how much delivery is and ORDER has no quote, ask for their address. When ORDER has "DELIVERY REPLY (ko)/(en)", the fee is already calculated: use exactly that text for the delivery part (do not change the numbers, do not calculate yourself, no handoff for it) and answer any other question in the same message as usual. If ORDER says the address was not found, follow that line. A customer sending their address in an inquiry is answering us: it is NOT a request and never silent. If they say the DeliveryK app itself does not accept their address, give the fee if calculated and set handoff=true. Asking us to lower or waive a fee: hand off.
 - If ORDER is given, it is this customer's DeliveryK order as tracked by the store — you may tell its status.
 - Korean won (KRW) payment in DeliveryK: explain the GLN steps from the FAQ, then say a staff member will send the store's payment QR right away, and set handoff=true (staff sends the QR image).
 - REQUESTS (owner rule): if the latest customer message asks the store to DO, ADD or CHANGE something for them — e.g. "무 더 주세요", "소스 챙겨주세요", "젓가락 넣어주세요", "덜 맵게 해주세요", "문 앞에 두고 가주세요", "주소 바꿔주세요", extra items, packing, cooking or delivery instructions — do NOT reply at all: set "request": true and leave reply_ko and reply_en empty. A staff member will read it and answer. Questions that only ask for information ("~알려주세요", "가능한가요?", "얼마예요?", "~안 되나요?", "~없나요?", "무료배달 돼요?", "최소주문 있어요?", "얼마나 걸려요?", "언제 와요?") are NOT requests — always answer them. Asking for a discount or free delivery as a favor is also NOT a silent request: reply politely and hand off.
@@ -321,9 +323,11 @@ async function handleDk(req: Request, dk: any) {
   }
   const ahead = await cookingAhead(own);
   orderText += cookingNote(own, ahead) + pointsNote(st, own, last.text);
+  const deliv = kind === "questions" ? await deliveryCtx(sb, st, msgs) : null;   // 🛵 배달 문의·주소 → 배달비 계산 (사장님 12/30, delivery.ts)
+  orderText += deliveryNote(deliv);
   const convo = msgs.map((m: any) => `${m.side === "cust" ? "CUSTOMER" : "STORE"}: ${m.img ? "[photo]" : m.text}${m.tr && m.tr !== m.text ? ` (translation: ${m.tr})` : ""}`).join("\n");
   const dkNotes = st?.ai_dk_notes ? `\nDeliveryK notes from the owner: ${st.ai_dk_notes}` : "\nDeliveryK notes from the owner: (none)";
-  const user = `STORE INFO\n${storeInfoText(krwView(st, own, last.text), ahead).replace(/\nDelivery zones:[^\n]*/, "")}${dkNotes}\n\nMENU\n${await loadMenu()}\n\nORDER\n${orderText}\n\nCHAT SO FAR (oldest first; reply to the latest CUSTOMER message)\n<chat>\n${convo}\n</chat>`;
+  const user = `STORE INFO\n${storeInfoText(krwView(st, own, last.text), ahead).replace(/\nDelivery zones:[^\n]*/, "")}\n${feeTable(st)}${dkNotes}\n\nMENU\n${await loadMenu()}\n\nORDER\n${orderText}\n\nCHAT SO FAR (oldest first; reply to the latest CUSTOMER message)\n<chat>\n${convo}\n</chat>`;
   if (dk.dry) return json({ user });
 
   const key = anthropicKey();
@@ -331,7 +335,7 @@ async function handleDk(req: Request, dk: any) {
   try {
     const r = await callClaude(key, SYSTEM + "\n" + DK_NOTE, user);
     const usage = r.usage;
-    const out = enforceEta(eta, `${last.text} ${last.tr}`, r.out);   // 🛵 기사 신호 없이 시간 물으면 직원에게
+    const out = enforceQuote(deliv, enforceEta(eta, `${last.text} ${last.tr}`, r.out));   // 🛵 기사 신호 없이 시간 물으면 직원에게
     if ((out.silent === true || out.silent === "true") && out.handoff !== true && out.request !== true) {   // 🤫 대답만 한 메시지 (사장님 12/13)
       if (!dk.test) await sb.from("ai_dk_state").upsert({ ref, last_sig: sig, replied_at: null, paused_until: state?.paused_until ?? null, updated_at: new Date().toISOString() });
       await log({ dk_ref: ref, action: "skipped", reason: "ack (ai)", model: MODEL, in_tokens: usage.input_tokens, out_tokens: usage.output_tokens });
@@ -346,7 +350,8 @@ async function handleDk(req: Request, dk: any) {
       return json({ reply: null, request: true, reason: out.reason || null });
     }
     const ko = String(out.reply_ko || out.reply || "").trim(), other = String(out.reply_en || "").trim();
-    const reply = HANGUL.test(last.text) || !other ? ko : other;
+    const isKo = HANGUL.test(last.text) || (!!deliv && msgs.some((m: any) => m.side === "cust" && HANGUL.test(m.text)));   // 한국어로 묻고 영어 주소만 보낸 손님은 한국어로
+    const reply = isKo || !other ? ko : other;
     if (!reply) throw new Error("empty reply");
     const handoff = !!out.handoff;
     if (!dk.test) {
