@@ -11,8 +11,8 @@ declare v numeric; o record; r numeric; k text; e text; msg text := 'ok'; faq js
 begin
   begin
     perform set_config('http.timeout_msec', '10000', true);
-    select round(replace(content::jsonb->>'closePrice', ',', '')::numeric, 2) into v
-      from extensions.http_get('https://api.stock.naver.com/marketindex/exchange/FX_PHPKRW') where status = 200 and content::jsonb->>'reutersCode' = 'FX_PHPKRW';
+    select round(replace(content::jsonb->'exchangeInfo'->>'closePrice', ',', '')::numeric, 2) into v
+      from extensions.http_get('https://api.stock.naver.com/marketindex/exchange/FX_PHPKRW') where status = 200 and content::jsonb->'exchangeInfo'->>'reutersCode' = 'FX_PHPKRW';
   exception when others then v := null; msg := 'fetch failed: ' || left(sqlerrm, 100);
   end;
   select krw_base, krw_add, krw_rate_at, chat_faq::jsonb as chat_faq into o from shop_settings where id = 1;
