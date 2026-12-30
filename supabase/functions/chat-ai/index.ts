@@ -251,8 +251,6 @@ async function handleDk(req: Request, dk: any) {
   const { data: state } = await sb.from("ai_dk_state").select("*").eq("ref", ref).maybeSingle();
   if (!dk.test && state?.paused_until && new Date(state.paused_until) > new Date()) return json({ skip: "paused" });
   if (!dk.test && state?.last_sig === sig) return json({ skip: "done" });
-  // 직원이 이 방에서 직접 답한 적이 있으면 (🤖·배달K 자동 안내 말고) AI는 빠짐 (사장님 12/2)
-  const staffMsg = msgs.filter((m: any) => m.side === "store" && (m.img || !/^(🤖|🔔|📞|📩|📋|🍳|🚚|💁|🛵|빨통 배달 위치 확인|문의를 종료)/.test(m.text))).pop();
   // 📦 예외: "받으셨을까요?" → "네/받았습니다" 면 등록된 방에 정해 둔 문구 한 번 (사장님 12/30, receivedhelp.ts)
   if (!dk.test && receivedAnswer(msgs)) {
     const now = new Date().toISOString();
@@ -268,6 +266,8 @@ async function handleDk(req: Request, dk: any) {
       }
     }
   }
+  // 직원이 이 방에서 직접 답한 적이 있으면 (🤖·배달K 자동 안내 말고) AI는 빠짐 (사장님 12/2)
+  const staffMsg = msgs.filter((m: any) => m.side === "store" && (m.img || !/^(🤖|🔔|📞|📩|📋|🍳|🚚|💁|🛵|빨통 배달 위치 확인|문의를 종료)/.test(m.text))).pop();
   // 🔗 예외: "링크가 안 눌려요" → 복사해서 열어 달라는 정해진 안내 (사장님 12/24, linkhelp.ts)
   if (!dk.test && kind === "orders" && msgs.some(isLinkTrouble)) {
     const r = await linkHelp(dk, ref, msgs, sig, state);
