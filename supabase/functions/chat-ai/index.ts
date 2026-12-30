@@ -5,12 +5,13 @@
 // - 가게 정보(영업·배달비·FAQ·메뉴·품절)와 손님 주문 상태만 근거로 답함
 // - 🛵 12/3: "얼마나 걸려요?" → 배송 중이면 기사앱 GPS로 도착 예상, 기사 신호 없으면 직원에게 넘김 (eta.ts)
 // - 🤫 12/13: 손님이 "네"·"감사합니다"처럼 대답만 하면 답장 안 함 · 이미 보낸 안내(출발·도착 등)는 다시 말하지 않음
-// - 💱 12/13: "한화·한국돈·원화·계좌이체" 들어가면 AI 없이 바로 FAQ의 GLN 안내 (계좌이체 불가 + 방법) — 채팅방당 한 번 (12/30: 카카오페이·토스·네이버페이·삼성페이도)
+// - 💱 12/13: "한화·한국돈·원화·계좌이체" 들어가면 AI 없이 바로 FAQ의 GLN 안내 (계좌이체 불가 + 방법) — 채팅방당 한 번 (12/30: 카카오페이·토스·네이버페이·삼성페이도 · 안내는 토스페이 GLN + 네이버페이 포인트 선물, 원화 금액 자동 krw.ts)
 // 필요: Edge Function secret ANTHROPIC_API_KEY (선택: ANTHROPIC_CHAT_MODEL)
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { riderEta, enforceEta, ETA_RULE } from "./eta.ts";
 import { busyReply, CHICKEN_MIN, pendingAsk, soloReply, timeReply } from "./staffroom.ts";
 import { isLinkTrouble, linkTrouble, LINK_EN, LINK_KO } from "./linkhelp.ts";
+import { pointsLine, pointsNote } from "./krw.ts";
 import { earlierStop, isRouteAsk, routeAsk, routeText } from "./routehelp.ts";
 
 const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
@@ -62,7 +63,7 @@ Rules:
   Greet briefly on the first reply of a chat; don't repeat greetings every message. 1–4 short sentences (step-by-step payment guides may be longer), no markdown headings, at most 1–2 emoji.
 - Use ONLY the facts in STORE INFO, MENU and ORDER. Never invent prices, times, ETAs, availability, discounts or policies. If the info is not there, hand off.
 - You may answer: menu items, prices, options, what is sold out, whether the store is open, delivery areas and fees (exact fee is shown on the order page after entering the address), payment methods and account numbers, how to order / pick up / upload a receipt, and the status and total of the customer's own order.
-- Paying in Korean won (KRW / 원화 / 한화) or with a Korean pay app (카카오페이 KakaoPay, 토스페이 Toss, 네이버페이 Naver Pay, 삼성페이): direct KRW bank transfer is NOT possible. Explain the FAQ steps (QR payment with GLN in Toss or Naver Pay, check the instaPay/QRPh logo, upload the receipt after paying). In reply_ko follow the Korean FAQ wording closely and keep the numbered steps. The store QR is on the order page after choosing the payment, so tell them to open their order page; if they cannot find it, hand off.
+- Paying in Korean won (KRW / 원화 / 한화) or with a Korean pay app (카카오페이 KakaoPay, 토스페이 Toss, 네이버페이 Naver Pay, 삼성페이): direct KRW bank transfer is NOT possible. Explain the FAQ steps (GLN QR payment in the Toss app, or gifting Naver Pay points; check the instaPay/QRPh logo, upload the receipt after paying). For the KRW amount of a points payment use ONLY the numbers in the "POINTS AMOUNT" line of ORDER, never calculate yourself. In reply_ko follow the Korean FAQ wording closely and keep the numbered steps. The store QR is on the order page after choosing the payment, so tell them to open their order page; if they cannot find it, hand off.
 - BUSY KITCHEN (owner rule): if "Orders cooking ahead of this customer" is 1 or more and the customer asks how long it takes / when their food will come / whether they can get it fast (and their own order is not already cooked or out for delivery), answer with exactly the text of the "BUSY REPLY (ko)" line in reply_ko and the "BUSY REPLY (en)" line in reply_en, keeping the number of orders and the minutes unchanged (translate to Tagalog/Taglish if that's their language). Do not hand off for this unless they are upset or ask to cancel. If it is 0 and ORDER says "COOKING NOW, NOTHING AHEAD" (earlier orders are already cooked or out for delivery), answer the same kind of question with exactly the text of the "COOKING REPLY (ko)" line in reply_ko and the "COOKING REPLY (en)" line in reply_en, keeping the minutes unchanged (translate the same way, no handoff). Otherwise, if it is 0, use the usual time. Whenever you tell a cooking or waiting time, always also say it is an estimate and may take longer ("예상 시간이라 더 걸릴 수 있어요") — owner rule 12/29.
 - Set handoff=true (a staff member will take over) for: changing or cancelling an order, changing the time, refunds, complaints, wrong or missing items, delays the customer is upset about, cash-change requests, special cooking requests, orders typed into the chat, anything you are unsure about, or when the customer asks for a person. When handing off, say you've passed it to the staff and they will reply shortly — do not promise anything else.
 - Do not take orders in the chat; point them to ordering on the website (and hand off if they keep ordering in chat).
@@ -273,10 +274,12 @@ async function handleDk(req: Request, dk: any) {
   const krw = isKrwAsk(`${last.text} ${last.tr}`) ? krwFaq(st) : null;
   if (krw && !msgs.some((m: any) => m.side === "store" && /GLN/.test(m.text))) {
     const isKo = HANGUL.test(last.text);
-    const reply = (isKo ? krw.ko : krw.en) + (isKo ? "\n\n가게 결제 QR은 직원이 바로 보내드릴게요 🙏" : "\n\nA staff member will send our payment QR right away 🙏");
+    const own = kind === "orders" ? (await sb.rpc("dk_find_order", { p_dk: ref })).data : null;
+    const amt = pointsLine(st, own, last.text);   // 💰 이 주문의 원화 금액 (사장님 12/30)
+    const reply = (isKo ? krw.ko + amt.ko : krw.en + amt.en) + (isKo ? "\n\n가게 결제 QR은 직원이 바로 보내드릴게요 🙏" : "\n\nA staff member will send our payment QR right away 🙏");
     if (!dk.test) {
       await sb.from("ai_dk_state").upsert({ ref, last_sig: sig, replied_at: new Date().toISOString(), paused_until: state?.paused_until ?? null, updated_at: new Date().toISOString() });
-      try { await sb.rpc("push_send", { p_title: "💱 배달K 한국돈 결제 — QR 보내주세요", p_body: `#${ref} ${dk.name || ""}: ${last.text.slice(0, 60)}`, p_tag: "aidk-" + ref, p_kind: "msg" }); } catch (_) { /* 무시 */ }
+      try { await sb.rpc("push_send", { p_title: "💱 배달K 한국돈 결제 — 토스면 QR, 포인트면 받는 아이디 보내주세요", p_body: `#${ref} ${dk.name || ""}: ${last.text.slice(0, 60)}`, p_tag: "aidk-" + ref, p_kind: "msg" }); } catch (_) { /* 무시 */ }
     }
     await log({ dk_ref: ref, action: "handoff", reason: "💱 한국돈 결제 → GLN 안내 (자동)" });
     return json({ reply: tagged("🤖 " + reply), handoff: true, reason: "💱 한국돈 결제 — 가게 QR 보내기" });
@@ -301,7 +304,7 @@ async function handleDk(req: Request, dk: any) {
     }
   }
   const ahead = await cookingAhead(own);
-  orderText += cookingNote(own, ahead);
+  orderText += cookingNote(own, ahead) + pointsNote(st, own, last.text);
   const convo = msgs.map((m: any) => `${m.side === "cust" ? "CUSTOMER" : "STORE"}: ${m.img ? "[photo]" : m.text}${m.tr && m.tr !== m.text ? ` (translation: ${m.tr})` : ""}`).join("\n");
   const dkNotes = st?.ai_dk_notes ? `\nDeliveryK notes from the owner: ${st.ai_dk_notes}` : "\nDeliveryK notes from the owner: (none)";
   const user = `STORE INFO\n${storeInfoText(st, ahead).replace(/\nDelivery zones:[^\n]*/, "")}${dkNotes}\n\nMENU\n${await loadMenu()}\n\nORDER\n${orderText}\n\nCHAT SO FAR (oldest first; reply to the latest CUSTOMER message)\n<chat>\n${convo}\n</chat>`;
@@ -375,8 +378,10 @@ Deno.serve(async (req) => {
   // 💱 한국돈·계좌이체 문의 → GLN 안내 바로 (이 채팅에 아직 안 보냈으면)
   const krw = isKrwAsk(`${last.body || ""} ${last.body_en || ""}`) ? krwFaq(st) : null;
   if (krw && !dry && !(msgs || []).some((m: any) => m.sender !== "cust" && /GLN/.test(m.body || ""))) {
-    const ko = krw.ko + "\n\n결제 QR은 주문 화면에서 결제 방법을 고르면 나와요 🙏";
-    const en = krw.en + "\n\nOur payment QR appears on your order page after you choose the payment method 🙏";
+    const { data: o } = th.order_id ? await sb.from("orders").select("*").eq("id", th.order_id).single() : { data: null };
+    const amt = pointsLine(st, o, last.body || "");
+    const ko = krw.ko + amt.ko + "\n\n결제 QR은 주문 화면에서 결제 방법을 고르면 나와요 🙏";
+    const en = krw.en + amt.en + "\n\nOur payment QR appears on your order page after you choose the payment method 🙏";
     await sb.from("chat_messages").insert({ thread_id, sender: "bot", ai: true, body: "🤖 " + ko, body_en: "🤖 " + en });
     await sb.from("chat_threads").update({ last_at: new Date().toISOString(), last_preview: ("🤖 " + ko).slice(0, 80), cust_unread: (th.cust_unread || 0) + 1 }).eq("id", thread_id);
     await log({ thread_id, msg_id, action: "replied", reason: "💱 한국돈 결제 → GLN 안내 (자동)" });
@@ -411,7 +416,7 @@ Deno.serve(async (req) => {
     }
   }
   const ahead = await cookingAhead(own);
-  orderText += cookingNote(own, ahead);
+  orderText += cookingNote(own, ahead) + pointsNote(st, own, last.body || "");
   const storeInfo = storeInfoText(st, ahead);
 
   const convo = [...(msgs || [])].reverse().slice(-16).map((m: any) =>
