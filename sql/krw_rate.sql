@@ -1,4 +1,4 @@
--- 💱 네이버페이 포인트 결제 환율: 시장 환율(PHP→KRW) + 0.5원 (사장님 12/30)
+-- 💱 네이버페이 포인트 결제 환율: 네이버 환율(하나은행 고시 매매기준율, PHP→KRW) + 0.5원 (사장님 12/30)
 alter table public.shop_settings add column if not exists krw_base numeric;
 alter table public.shop_settings add column if not exists krw_add numeric not null default 0.5;
 alter table public.shop_settings add column if not exists krw_rate_at timestamptz;
@@ -11,8 +11,8 @@ declare v numeric; o record; r numeric; k text; e text; msg text := 'ok'; faq js
 begin
   begin
     perform set_config('http.timeout_msec', '10000', true);
-    select round((content::jsonb->'rates'->>'KRW')::numeric, 2) into v
-      from extensions.http_get('https://open.er-api.com/v6/latest/PHP') where status = 200 and content::jsonb->>'result' = 'success';
+    select round(replace(content::jsonb->>'closePrice', ',', '')::numeric, 2) into v
+      from extensions.http_get('https://api.stock.naver.com/marketindex/exchange/FX_PHPKRW') where status = 200 and content::jsonb->>'reutersCode' = 'FX_PHPKRW';
   exception when others then v := null; msg := 'fetch failed: ' || left(sqlerrm, 100);
   end;
   select krw_base, krw_add, krw_rate_at, chat_faq::jsonb as chat_faq into o from shop_settings where id = 1;
@@ -38,5 +38,5 @@ begin
   return msg || ' · ' || k;
 end $f$;
 revoke all on function public.krw_rate_refresh() from public, anon, authenticated;
--- 매일 08:20·14:20·20:20·02:20 (마닐라)
-select cron.schedule('paltong-krw-rate', '20 0,6,12,18 * * *', 'select public.krw_rate_refresh()');
+-- 매시 20분
+select cron.schedule('paltong-krw-rate', '20 * * * *', 'select public.krw_rate_refresh()');
