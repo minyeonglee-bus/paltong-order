@@ -1,3 +1,4 @@
+-- ❌ 취소됨 (사장님 12/31 01:57): 예약 해제, 손님에게 나간 것 없음. 다시 실행하지 말 것
 -- 12/31 07:50 배달K 최근 24시간 대화방에 영업시간·BYE2026 쿠폰 안내 한 번 (사장님 12/31)
 -- 취소: select cron.unschedule('paltong-dk-yearend-1231');
 create or replace function public.dk_yearend_notice_run(p_dry boolean default false)
@@ -33,4 +34,4 @@ begin
   return jsonb_build_object('queued', cardinality(v_refs));
 end $f$;
 revoke all on function public.dk_yearend_notice_run(boolean) from public, anon, authenticated;
-select cron.schedule('paltong-dk-yearend-1231', '50 23 30 12 *', 'select public.dk_yearend_notice_run()');
+-- select cron.schedule('paltong-dk-yearend-1231', '50 23 30 12 *', 'select public.dk_yearend_notice_run()');
