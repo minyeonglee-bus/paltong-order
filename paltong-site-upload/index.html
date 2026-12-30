@@ -377,13 +377,23 @@ function bye26Note(){   // 장바구니 안내
   if(!bye26On()) return "";
   return `<p class="hint" style="color:var(--red-deep);margin:6px 0">🎆 ${L("오늘만 Good bye 2026! 쿠폰 코드 BYE2026 · 배달비 제외 ₱1,000 이상: 배달 5% 할인 또는 계란찜 서비스 · 픽업 15% 할인 (최대 ₱500)","Today only, Good bye 2026! Code BYE2026 · ₱1,000+ (excl. delivery fee): delivery 5% off or free Gyeran Jjim · pickup 15% off (max ₱500)")}</p>`;
 }
+/* 연말 영업시간 + 쿠폰 배너 (사장님 12/31): 12/31 = 시간·쿠폰 · 1/1 새벽 4:30 ~ 1/2 오전 8시 = 휴무 안내만 · 그 뒤엔 저절로 사라짐 */
+const YE_OPEN = Date.parse("2027-01-02T08:00:00+08:00");
 function paintBye26(){
   let b = document.getElementById("bye26Banner");
   if(!b){ b = document.createElement("div"); b.id = "bye26Banner"; b.className = "closed-banner"; b.style.cssText = "background:#14296B"; tabsEl.parentNode.insertBefore(b, tabsEl); }
-  b.hidden = !bye26On();
+  const t = Date.now();
+  b.hidden = !(t >= BYE26.start && t < YE_OPEN);
   if(b.hidden) return;
-  b.innerHTML = `<b>🎆 ${L("Good bye 2026 · 12/31 오늘 하루만!", "Good bye 2026 · Dec 31 only!")}</b><small>${L("쿠폰 코드 BYE2026 · 배달비 제외 ₱1,000 이상", "Coupon code BYE2026 · ₱1,000+ (excl. delivery fee)")}<br>${L("🛵 배달: 5% 할인 또는 계란찜 서비스 (선택) · 🏃 픽업: 15% 할인 · 최대 ₱500 · 다른 쿠폰과 같이 사용 불가", "🛵 Delivery: 5% off or free Gyeran Jjim (your choice) · 🏃 Pickup: 15% off · max ₱500 · can't combine with other coupons")}<br>${L("⏰ 주문은 오후 3시부터, 배달·픽업은 오후 5시부터 (예약 주문 가능)", "⏰ Orders from 3:00 PM, delivery & pickup from 5:00 PM (scheduled orders OK)")}</small>`;
+  if(!bye26On()){
+    b.innerHTML = `<b>🎍 ${L("1/1(금)은 휴무예요", "Closed on Fri, Jan 1")}</b><small>${L("1/2(토) 오전 8시부터 정상 영업합니다. 새해 복 많이 받으세요 🙏", "We open again on Sat, Jan 2 at 8:00 AM. Happy New Year 🙏")}</small>`;
+    return;
+  }
+  const early = t < Date.parse("2026-12-31T07:50:00+08:00");
+  b.innerHTML = `<b>📢 ${L("12/31 영업시간 안내", "Dec 31 hours")}</b><small>${early ? L("• 지금은 평소대로 주문 가능 (오전 7:50까지)", "• Open as usual now (until 7:50 AM)") + "<br>" : ""}${L("• 주문 시작: 오후 3시<br>• 배달·픽업 시작: 오후 5시<br>• 라스트오더: 1/1 새벽 4시 30분 (마감 5시)<br>• 1/1(금)은 휴무 · 1/2(토) 오전 8시부터 정상 영업", "• Orders open: 3:00 PM<br>• Delivery & pickup start: 5:00 PM<br>• Last order: 4:30 AM, Jan 1 (closing 5:00 AM)<br>• Closed Fri, Jan 1 · open again Sat, Jan 2, 8:00 AM")}</small>
+    <b style="margin-top:12px">🎟 ${L("12/31 쿠폰: BYE2026", "Dec 31 coupon: BYE2026")}</b><small>${L("₱1,000 이상 주문 시 (배달비 제외)<br>• 픽업: 15% 할인<br>• 배달: 5% 할인 또는 계란찜 서비스<br>최대 ₱500 할인, 다른 쿠폰과 중복 불가", "Orders ₱1,000+ (excl. delivery fee)<br>• Pickup: 15% off<br>• Delivery: 5% off or free Gyeran Jjim<br>Max ₱500 off, can't combine with other coupons")}</small>`;
 }
+setInterval(() => { try{ paintBye26(); }catch(e){} }, 60000);
 function paintClosed(closed){
   let b = document.getElementById("closedBanner");
   if(!b){ b = document.createElement("div"); b.id = "closedBanner"; b.className = "closed-banner"; tabsEl.parentNode.insertBefore(b, tabsEl); }
