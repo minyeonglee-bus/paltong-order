@@ -126,7 +126,7 @@
 <script>window.PT_AUTH_KEY = "paltong_member_auth";</script>
 <script src="config.js"></script>
 <script src="menu.js"></script>
-<script src="common.js?v=20261230a"></script>
+<script src="common.js?v=20261231a"></script>
 <script src="address.js"></script>
 <script>
 const { CFG, MENU, ITEM_BY_ID, esc, peso, ls, L, T, STATUS, payInfo, isOnlinePay, api, toast } = PT;
@@ -136,7 +136,11 @@ PT.setCouponCart(() => cart);   // 🍗 Chicken Coupon 조건 확인용
 let acct = null;          // 로그인한 회원 정보 { member, coupons, settings } (비회원이면 null)
 let shopSettings = null;
 /* 영업 종료면 모든 메뉴를 닫음 (36단계 SQL · 관리자 화면 맨 위 버튼) */
-const isClosed = () => !!(shopSettings && shopSettings.store_open === false) || PT.inClosingWindow();   // 영업 종료 · 매일 7:50~8:00 마감 정산  // 가입쿠폰/스탬프 설정
+/* 연말 휴식·휴무 (사장님 12/31): 12/31 오전 7:50~오후 3시 휴식 · 1/1 새벽 4:30(라스트오더)~1/2 오전 8시 휴무 → "break" / "off" / "" */
+const yeState = (t = Date.now()) => t >= Date.parse("2026-12-31T07:50:00+08:00") && t < Date.parse("2026-12-31T15:00:00+08:00") ? "break"
+  : t >= Date.parse("2027-01-01T04:30:00+08:00") && t < Date.parse("2027-01-02T08:00:00+08:00") ? "off" : "";
+const yeSchedBad = iso => { const t = iso ? Date.parse(iso) : NaN; return t > Date.parse("2027-01-01T05:00:00+08:00") && t < Date.parse("2027-01-02T08:00:00+08:00"); };
+const isClosed = () => !!(shopSettings && shopSettings.store_open === false) || PT.inClosingWindow() || !!yeState();   // 영업 종료 · 매일 7:50~8:00 마감 정산  // 가입쿠폰/스탬프 설정
 /* 장바구니·주문서·진행 중 주문은 이 기기에 기억합니다 (창을 닫았다 다시 열어도 그대로).
    - 기억하는 기간이 지나면 저절로 지워져요: 장바구니·주문서 24시간 · 주문 = 배달 완료/취소될 때까지 (최대 15일, 예약 주문 포함) · 비회원 문의 채팅 3일
    - 회원은 주문 내역·주소를 서버에서 불러오므로 언제 들어와도 보입니다 */
@@ -354,7 +358,7 @@ const bye26Before5 = () => { const t = Date.now(); return t >= T1231(8) && t < T
 const bye26SchedBad = iso => { const t = iso ? Date.parse(iso) : NaN; return !isNaN(t) && t >= T1231(8) && t < T1231(17); };
 function bye26TimeNote(){
   if(!bye26Before5() && !(cust.sched && bye26SchedBad(schedISO()))) return "";
-  return `<div class="notice" style="margin-bottom:12px;border-color:var(--red-deep)">⏰ ${L("12/31은 오후 3시부터 주문, 배달·픽업은 오후 5시부터예요. 5시 전에는 '시간 예약'으로 5시 이후 시간을 골라주세요.","Dec 31: orders open at 3:00 PM, delivery & pickup start at 5:00 PM. Before 5 PM, please schedule for 5:00 PM or later.")}</div>`;
+  return `<div class="notice" style="margin-bottom:12px;border-color:var(--red-deep)">⏰ ${L("12/31은 15:00부터 주문, 17:00부터 홀·배달(출발)·포장 픽업이 가능해요. 17:00 전에는 '시간 예약'으로 17:00 이후 시간을 골라주세요.","Dec 31: orders open at 3:00 PM, dine-in, delivery & pickup start at 5:00 PM. Before 5 PM, please schedule for 5:00 PM or later.")}</div>`;
 }
 /* 예상 할인 (DB 와 같은 계산: 음식 × 5% 또는 15%, 최대 ₱500) — BYE2026 쿠폰을 골랐을 때만 */
 function bye26Disc(sub, disc, bye){
@@ -389,15 +393,16 @@ function paintBye26(){
     b.innerHTML = `<b>🎍 ${L("1/1(금)은 휴무예요", "Closed on Fri, Jan 1")}</b><small>${L("1/2(토) 오전 8시부터 정상 영업합니다. 새해 복 많이 받으세요 🙏", "We open again on Sat, Jan 2 at 8:00 AM. Happy New Year 🙏")}</small>`;
     return;
   }
-  const early = t < Date.parse("2026-12-31T07:50:00+08:00");
   const rows = list => list.map(([k, e]) => L(k, e)).join("<br>");   // L() 은 태그를 글자로 바꾸므로 한 줄씩
-  b.innerHTML = `<b>📢 ${L("12/31 영업시간 안내", "Dec 31 hours")}</b><small>${rows([
-      ...(early ? [["• 지금은 평소대로 주문 가능 (오전 7:50까지)", "Open as usual now (until 7:50 AM)"]] : []),
-      ["• 주문 시작: 오후 3시", "Orders open 3:00 PM"],
-      ["• 배달·픽업 시작: 오후 5시", "Delivery & pickup from 5:00 PM"],
-      ["• 라스트오더: 1/1 새벽 4시 30분 (마감 5시)", "Last order 4:30 AM, Jan 1 (closing 5:00 AM)"],
-      ["• 1/1(금)은 휴무", "Closed Fri, Jan 1"],
-      ["• 1/2(토) 오전 8시부터 정상 영업", "Open again Sat, Jan 2, 8:00 AM"]])}</small>
+  b.innerHTML = `<b>📢 ${L("12/31(목) 영업시간 안내", "Thu, Dec 31 hours")}</b><small>${rows([
+      ["• 00:00~07:50 정상영업", "12:00 AM–7:50 AM: open as usual"],
+      ["• 08:00~14:50 휴식", "8:00 AM–2:50 PM: break (closed)"],
+      ["• 15:00부터 주문 가능", "Orders open from 3:00 PM"],
+      ["• 17:00부터 홀 · 배달(출발) · 포장 픽업 가능", "Dine-in, delivery (departure) & pickup from 5:00 PM"]])}</small>
+    <b style="margin-top:12px">🎍 ${L("1/1(금)", "Fri, Jan 1")}</b><small>${rows([
+      ["• 00:00~05:00 영업 (마지막 주문 04:30)", "12:00 AM–5:00 AM: open (last order 4:30 AM)"],
+      ["• 이후 휴무", "Closed after that"],
+      ["• 1/2(토) 08:00부터 정상영업", "Open again Sat, Jan 2, 8:00 AM"]])}</small>
     <b style="margin-top:12px">🎟 ${L("12/31 쿠폰: BYE2026", "Dec 31 coupon: BYE2026")}</b><small>${rows([
       ["₱1,000 이상 주문 시 (배달비 제외)", "Orders ₱1,000+ (excl. delivery fee)"],
       ["• 픽업: 15% 할인", "Pickup 15% off"],
@@ -412,6 +417,13 @@ function paintClosed(closed){
   b.hidden = !closed;
   if(!closed) return;
   const msg = shopSettings && (shopSettings.store_closed_msg || "").trim();
+  const ye = !(shopSettings && shopSettings.store_open === false) && yeState();
+  if(ye){
+    b.innerHTML = ye === "break"
+      ? `<b>⏳ ${L("지금은 휴식 시간이에요", "We're on a break right now")}</b><small>${L("오늘(12/31)은 15:00부터 주문, 17:00부터 홀·배달(출발)·포장 픽업이 가능해요 🙏", "Today (Dec 31), orders open at 3:00 PM. Dine-in, delivery & pickup start at 5:00 PM 🙏")}</small>`
+      : `<b>🔴 ${L("마지막 주문이 마감됐어요", "Last order has closed")}</b><small>${L("1/1(금)은 휴무이고, 1/2(토) 08:00부터 주문할 수 있어요 🙏", "We're closed on Fri, Jan 1. You can order again from Sat, Jan 2, 8:00 AM 🙏")}</small>`;
+    return;
+  }
   if(PT.inClosingWindow() && !(shopSettings && shopSettings.store_open === false)){
     b.innerHTML = `<b>⏳ ${L("마감 정산 중이에요 (오전 7:50~8:00)", "Daily closing (7:50–8:00 AM)")}</b><small>${L("오전 8시부터 다시 주문할 수 있어요. 잠시만 기다려주세요 🙏", "You can order again from 8:00 AM. Thanks for waiting 🙏")}</small>`;
     return;
@@ -426,10 +438,18 @@ async function reloadStoreStatus(){
     if(was !== isClosed()){ renderMenu(); if(isClosed()) toast(T("영업이 종료되어 주문이 잠시 닫혔어요", "We just closed — ordering is paused"), 4000); else toast(T("영업을 시작했어요! 지금 주문할 수 있어요", "We're open! You can order now"), 3500); }
   }catch(e){}
 }
-function closedToast(){ toast(PT.inClosingWindow() && !(shopSettings && shopSettings.store_open === false) ? T("오전 7:50~8:00은 마감 정산 시간이에요. 8시부터 주문할 수 있어요", "Orders pause 7:50–8:00 AM. Please order from 8:00 AM") : T("지금은 영업 종료라 주문할 수 없어요", "We're closed right now"), 3500); }
+const yeToast = ye => ye === "break" ? T("오늘(12/31)은 15:00부터 주문할 수 있어요", "Today (Dec 31), orders open at 3:00 PM") : T("1/1(금)은 휴무예요. 1/2(토) 08:00부터 주문할 수 있어요", "Closed on Fri, Jan 1. Orders open again Sat, Jan 2, 8:00 AM");
+function closedToast(){ if(yeState() && !(shopSettings && shopSettings.store_open === false)){ toast(yeToast(yeState()), 4000); return; } toast(PT.inClosingWindow() && !(shopSettings && shopSettings.store_open === false) ? T("오전 7:50~8:00은 마감 정산 시간이에요. 8시부터 주문할 수 있어요", "Orders pause 7:50–8:00 AM. Please order from 8:00 AM") : T("지금은 영업 종료라 주문할 수 없어요", "We're closed right now"), 3500); }
 /* 7:50 / 8:00 이 되면 화면도 바로 바뀌게 (20초마다 시계 확인) */
-let lastClosing = PT.inClosingWindow();
-setInterval(() => { const c = PT.inClosingWindow(); if(c !== lastClosing){ lastClosing = c; try{ renderMenu(); }catch(e){} toast(c ? T("⏳ 오전 7:50~8:00은 마감 정산 시간이라 주문을 잠시 받지 않아요", "⏳ Orders pause 7:50–8:00 AM for daily closing") : T("8시! 지금부터 주문할 수 있어요", "It's 8:00 — you can order now"), 4500); } }, 20000);
+let lastClosing = PT.inClosingWindow(), lastYe = yeState();
+setInterval(() => {
+  const c = PT.inClosingWindow(), y = yeState();
+  if(c === lastClosing && y === lastYe) return;
+  const wasYe = lastYe; lastClosing = c; lastYe = y;
+  try{ renderMenu(); }catch(e){}
+  if(y){ if(y !== wasYe) toast(yeToast(y), 4500); return; }   // 12/31 휴식 · 1/1 휴무 중에는 "8시부터 주문" 안내 안 함
+  toast(c ? T("⏳ 오전 7:50~8:00은 마감 정산 시간이라 주문을 잠시 받지 않아요", "⏳ Orders pause 7:50–8:00 AM for daily closing") : T("지금부터 주문할 수 있어요!", "You can order now!"), 4500);
+}, 20000);
 
 /* 🚫 옵션 품절 (사장님 11/27): menu_status 에 "opt:메뉴id:선택지이름" 으로 저장 */
 const optKey = (id, label) => `opt:${id}:${String(label || "").replace(/ ×\d+$/, "")}`;
@@ -930,6 +950,7 @@ function openCheckout(){
         else { const ft = $("#fTime"); if(ft) ft.focus(); }
         return;
       }
+      if(cust.sched && yeSchedBad(schedISO())){ toast(PT.errMsg("ye_sched_closed"), 5000); const ft = $("#fTime"); if(ft) ft.focus(); return; }
       if(cust.sched){
         if(!cust.sTime){ toast(T("예약 시간을 골라주세요","Please pick a time"), 3000); $("#fTime").focus(); return; }
         const t = new Date(schedISO());
