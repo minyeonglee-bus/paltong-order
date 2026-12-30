@@ -5,7 +5,7 @@
 // - 가게 정보(영업·배달비·FAQ·메뉴·품절)와 손님 주문 상태만 근거로 답함
 // - 🛵 12/3: "얼마나 걸려요?" → 배송 중이면 기사앱 GPS로 도착 예상, 기사 신호 없으면 직원에게 넘김 (eta.ts)
 // - 🤫 12/13: 손님이 "네"·"감사합니다"처럼 대답만 하면 답장 안 함 · 이미 보낸 안내(출발·도착 등)는 다시 말하지 않음
-// - 💱 12/13: "한화·한국돈·원화·계좌이체" 들어가면 AI 없이 바로 FAQ의 GLN 안내 (계좌이체 불가 + 방법) — 채팅방당 한 번
+// - 💱 12/13: "한화·한국돈·원화·계좌이체" 들어가면 AI 없이 바로 FAQ의 GLN 안내 (계좌이체 불가 + 방법) — 채팅방당 한 번 (12/30: 카카오페이·토스·네이버페이·삼성페이도)
 // 필요: Edge Function secret ANTHROPIC_API_KEY (선택: ANTHROPIC_CHAT_MODEL)
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { riderEta, enforceEta, ETA_RULE } from "./eta.ts";
@@ -62,7 +62,7 @@ Rules:
   Greet briefly on the first reply of a chat; don't repeat greetings every message. 1–4 short sentences (step-by-step payment guides may be longer), no markdown headings, at most 1–2 emoji.
 - Use ONLY the facts in STORE INFO, MENU and ORDER. Never invent prices, times, ETAs, availability, discounts or policies. If the info is not there, hand off.
 - You may answer: menu items, prices, options, what is sold out, whether the store is open, delivery areas and fees (exact fee is shown on the order page after entering the address), payment methods and account numbers, how to order / pick up / upload a receipt, and the status and total of the customer's own order.
-- Paying in Korean won (KRW / 원화 / 한화): direct KRW bank transfer is NOT possible. Explain the FAQ steps (QR payment with GLN in Toss or Naver Pay, check the instaPay/QRPh logo, upload the receipt after paying). In reply_ko follow the Korean FAQ wording closely and keep the numbered steps. The store QR is on the order page after choosing the payment, so tell them to open their order page; if they cannot find it, hand off.
+- Paying in Korean won (KRW / 원화 / 한화) or with a Korean pay app (카카오페이 KakaoPay, 토스페이 Toss, 네이버페이 Naver Pay, 삼성페이): direct KRW bank transfer is NOT possible. Explain the FAQ steps (QR payment with GLN in Toss or Naver Pay, check the instaPay/QRPh logo, upload the receipt after paying). In reply_ko follow the Korean FAQ wording closely and keep the numbered steps. The store QR is on the order page after choosing the payment, so tell them to open their order page; if they cannot find it, hand off.
 - BUSY KITCHEN (owner rule): if "Orders cooking ahead of this customer" is 1 or more and the customer asks how long it takes / when their food will come / whether they can get it fast (and their own order is not already cooked or out for delivery), answer with exactly the text of the "BUSY REPLY (ko)" line in reply_ko and the "BUSY REPLY (en)" line in reply_en, keeping the number of orders and the minutes unchanged (translate to Tagalog/Taglish if that's their language). Do not hand off for this unless they are upset or ask to cancel. If it is 0 and ORDER says "COOKING NOW, NOTHING AHEAD" (earlier orders are already cooked or out for delivery), answer the same kind of question with exactly the text of the "COOKING REPLY (ko)" line in reply_ko and the "COOKING REPLY (en)" line in reply_en, keeping the minutes unchanged (translate the same way, no handoff). Otherwise, if it is 0, use the usual time. Whenever you tell a cooking or waiting time, always also say it is an estimate and may take longer ("예상 시간이라 더 걸릴 수 있어요") — owner rule 12/29.
 - Set handoff=true (a staff member will take over) for: changing or cancelling an order, changing the time, refunds, complaints, wrong or missing items, delays the customer is upset about, cash-change requests, special cooking requests, orders typed into the chat, anything you are unsure about, or when the customer asks for a person. When handing off, say you've passed it to the staff and they will reply shortly — do not promise anything else.
 - Do not take orders in the chat; point them to ordering on the website (and hand off if they keep ordering in chat).
@@ -154,6 +154,10 @@ function isAck(t: string) {
 }
 // 💱 한국돈 결제 문의 → FAQ의 GLN 안내 그대로 (사장님 12/13). 문구는 관리자 ⚙ FAQ "한화(원화)" 항목을 씀
 const KRW_Q = /한화|한국\s*돈|원화|계좌\s*이체|krw|korean\s*won/i;
+// 카카오페이·토스페이 같은 한국 간편결제 이름도 같은 안내 (사장님 12/30). "토스트"는 제외, "토스로 보냈어요"처럼 이미 낸 말이면 안 보냄
+const KPAY_Q = /카카오\s*페이|카톡\s*페이|카페이|토스(?!트|터)|네이버\s*페이|네이버페|삼성\s*페이|(?<![a-z])(kakao\s*pay|toss(\s*pay)?|naver\s*pay|n\s*pay|samsung\s*pay|gln)(?![a-z])/i;
+const PAID = /(보냈|냈어|냈습|했어|했습|했는데|했고|완료|\b(sent|paid|done)\b)/i;
+const isKrwAsk = (t: string) => KRW_Q.test(t) || (KPAY_Q.test(t) && !PAID.test(t));
 function krwFaq(st: any) {
   const f = (st?.chat_faq || []).find((x: any) => /한화|원화/.test(String(x.q || "")) || /GLN/.test(String(x.a || "")));
   return f ? { ko: String(f.a || "").trim(), en: String(f.a_en || f.a || "").trim() } : null;
@@ -266,7 +270,7 @@ async function handleDk(req: Request, dk: any) {
   }
 
   // 💱 한국돈·계좌이체 문의 → GLN 안내 바로 (이 방에서 안 보냈으면) + 직원이 QR 보내게 알림
-  const krw = KRW_Q.test(`${last.text} ${last.tr}`) ? krwFaq(st) : null;
+  const krw = isKrwAsk(`${last.text} ${last.tr}`) ? krwFaq(st) : null;
   if (krw && !msgs.some((m: any) => m.side === "store" && /GLN/.test(m.text))) {
     const isKo = HANGUL.test(last.text);
     const reply = (isKo ? krw.ko : krw.en) + (isKo ? "\n\n가게 결제 QR은 직원이 바로 보내드릴게요 🙏" : "\n\nA staff member will send our payment QR right away 🙏");
@@ -369,7 +373,7 @@ Deno.serve(async (req) => {
   if (!st?.ai_chat_enabled && !dry && !test) return json({ skipped: "disabled" });
 
   // 💱 한국돈·계좌이체 문의 → GLN 안내 바로 (이 채팅에 아직 안 보냈으면)
-  const krw = KRW_Q.test(`${last.body || ""} ${last.body_en || ""}`) ? krwFaq(st) : null;
+  const krw = isKrwAsk(`${last.body || ""} ${last.body_en || ""}`) ? krwFaq(st) : null;
   if (krw && !dry && !(msgs || []).some((m: any) => m.sender !== "cust" && /GLN/.test(m.body || ""))) {
     const ko = krw.ko + "\n\n결제 QR은 주문 화면에서 결제 방법을 고르면 나와요 🙏";
     const en = krw.en + "\n\nOur payment QR appears on your order page after you choose the payment method 🙏";
