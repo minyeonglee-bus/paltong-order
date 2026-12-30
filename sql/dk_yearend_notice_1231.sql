@@ -4,7 +4,7 @@ create or replace function public.dk_yearend_notice_run(p_dry boolean default fa
 returns jsonb language plpgsql security definer set search_path to 'public'
 as $f$
 declare v_refs text[];
-  v_body constant text := E'🔔 📢 오늘(12/31) 영업시간 안내\n• 주문 시작: 오후 3시\n• 배달·픽업 시작: 오후 5시\n• 라스트오더: 1/1 새벽 4시 30분 (마감 5시)\n• 1/1(금)은 휴무입니다\n\n🎟 12/31 웹사이트 주문 쿠폰: BYE2026\n₱1,000 이상 주문 시 (배달비 제외)\n• 픽업: 15% 할인\n• 배달: 5% 할인 또는 계란찜 서비스\n최대 ₱500 할인, 다른 쿠폰과 중복 불가\n인터넷 창에 주소 넣고 쿠폰 사용하기\n👉 https://paltong-order.com\n\n2026년 한 해 감사했습니다. 새해 복 많이 받으세요 🙏';
+  v_body constant text := E'🔔 📢 오늘(12/31) 영업시간 안내\n• 주문 시작: 오후 3시\n• 배달·픽업 시작: 오후 5시\n• 라스트오더: 1/1 새벽 4시 30분 (마감 5시)\n• 1/1(금)은 휴무입니다\n\n🎟 12/31 쿠폰: BYE2026\n₱1,000 이상 주문 시 (배달비 제외)\n• 픽업: 15% 할인\n• 배달: 5% 할인 또는 계란찜 서비스\n최대 ₱500 할인, 다른 쿠폰과 중복 불가\n👉 https://paltong-order.com\n\n2026년 한 해 감사했습니다. 새해 복 많이 받으세요 🙏';
 begin
   if not p_dry and not (now() >= timestamptz '2026-12-31 07:49+08' and now() < timestamptz '2026-12-31 08:30+08') then
     return jsonb_build_object('skipped', 'time');
