@@ -1,9 +1,9 @@
 // 🛵 "배달 되나요?" → 주소 물어보기 → 주소가 오면 배달비 바로 안내 (배달K 문의방, 사장님 12/30)
-// - 금액은 AI 가 정하지 않고 여기서 계산: 카비테 ₱500 → 가게에서 도로 기준 20km 이상 ₱400 → 나머지는 지역표(shop_settings.delivery_zones)
+// - 금액은 AI 가 정하지 않고 여기서 계산: 카비테·라구나 ₱500 → 가게에서 도로 기준 20km 이상 ₱400 → 나머지는 지역표(shop_settings.delivery_zones)
 // - ₱400·₱500 은 주문 금액과 관계없음 (무료배달 없음)
 // - 거리 = 직선거리 × 1.3 (주문웹 road_km 함수와 같은 계산). 주소 → 좌표는 DB 함수 geo_search (Photon 무료 지도 검색)
 // - 지역도 좌표도 못 찾으면 금액을 말하지 않음 → 자세한 주소를 묻거나 직원에게
-export const FAR_KM = 20, FAR_FEE = 400, CAVITE_FEE = 500, MAX_KM = 50;   // 50km 넘으면(다른 지방·검색 오류) 직원 확인
+export const FAR_KM = 20, FAR_FEE = 400, MAX_KM = 50;   // 50km 넘으면(다른 지방·검색 오류) 직원 확인
 type Msg = { side: string; text: string; tr?: string; img?: boolean };
 type Hit = { lat: number; lng: number; name: string; addr: string };
 export type Quote = { fee: number; freeOver: number | null; area: string; areaEn: string; km: number | null; why: string; check: boolean; ko: string; en: string };
@@ -11,6 +11,7 @@ export type Quote = { fee: number; freeOver: number | null; area: string; areaEn
 // 손님이 한글로 쓰는 지역 이름 → 지역표 키워드 (먼 곳 먼저)
 const ALIAS: [RegExp, string][] = [
   [/카비[테떼태때]|까비떼|바코오르|바쿠르|이무스|다스마리냐스\s*시티|(?<![a-z])cavite(?![a-z]|\s*(st\b|street))/i, "카비테"],
+  [/라구나|비[냔난]얀?|칼람바|산타\s*로사|(?<![a-z])laguna(?![a-z]|\s*(st\b|street))/i, "라구나"],
   [/페어\s*뷰/, "fairview"], [/라그로/, "lagro"], [/칼[로루]오[칸깐]|깔로오깐/, "caloocan"], [/발렌수엘라/, "valenzuela"], [/말라본/, "malabon"], [/나보타스/, "navotas"],
   [/마리[키끼]나/, "marikina"], [/안티폴로|안띠뽈로/, "antipolo"], [/카인타/, "cainta"], [/불라[칸깐]/, "bulacan"],
   [/알라[방뱅]/, "alabang"], [/문틴[루룰]파|문띤루빠/, "muntinlupa"], [/라스\s*피[냐나]스|라스삐냐스/, "las pinas"], [/수[캇깟]/, "sucat"], [/메르빌|머빌/, "merville"], [/(?<![a-z])bf(?![a-z])|비에프\s*홈/i, "bf homes"],
@@ -50,7 +51,7 @@ function zoneHit(zones: any[], text: string): { z: any; label: string } | null {
   return { z, label: /[가-힣]/.test(m) ? m : en };
 }
 const isKeyword = (z: any, name: string) => (z?.keywords || []).some((k: string) => norm(k).trim() === norm(name).trim());
-const isCavite = (z: any) => /cavite|카비테/i.test(z?.name || "");
+const isFixed = (z: any) => Number(z?.fee) >= 500;   // 카비테·라구나: 거리와 상관없이 정해진 금액
 
 const ASK = /배달\s*(비|료|가능|되|돼|안\s*되|해\s*주|하시|하나|지역|범위|오나|올\s*수|갈\s*수)|(까지|으?로|에도?)\s*(배달|오나요|올\s*수)|무료\s*배달|배송\s*(비|료|가능|되|돼)|(?<![a-z])deliver(y|ies|s)?(?![a-z])|nagde-?deliver/i;
 export const isDeliveryAsk = (t: string) => ASK.test(t);
@@ -87,7 +88,7 @@ async function geo(sb: any, q: string): Promise<Hit | null> {
 // 손님 글에서 검색어 만들기: 전체 → 동·호수 뺀 나머지 → 쉼표로 나눈 앞부분
 export function queries(text: string): string[] {
   let t = clean(text).replace(/(\+?63|0)9[\d\s.-]{8,}/g, " ");
-  for (const [re, k] of ALIAS) t = t.replace(new RegExp(re.source, re.flags.replace("g", "") + "g"), ` ${k === "카비테" ? "cavite" : k} `);
+  for (const [re, k] of ALIAS) t = t.replace(new RegExp(re.source, re.flags.replace("g", "") + "g"), ` ${k === "카비테" ? "cavite" : k === "라구나" ? "laguna" : k} `);
   t = t.replace(/[^\x20-\x7eñÑ]/g, " ").replace(/[?!~()#"]/g, " ").replace(/\s+/g, " ").replace(/(\s*,\s*)+/g, ", ").replace(/^[\s,.]+|[\s,.]+$/g, "");
   if (!/[a-z]{3}/i.test(t)) return [];
   const parts = t.split(", ").map((x) => x.replace(/(?<![a-z])(unit|room|rm|floor|flr|lobby|tower)\s*[\w-]*\d[\w-]*|(?<![a-z0-9])\d+(st|nd|rd|th)?\s*(floor|flr|f)(?![a-z])|(?<![a-z])lobby(?![a-z])|^\d+[a-z]?\s+(?=[a-z])/gi, " ").replace(/\s+/g, " ").trim()).filter((x) => /[a-z]{3}/i.test(x));
@@ -108,7 +109,7 @@ export function build(zone: any, place: Hit | null, km: number | null, label = "
     return { fee, freeOver, area, areaEn, km, why, check: more && given, ko, en };
   };
   const spot = place?.name || "";
-  if (zone && isCavite(zone)) return mk(CAVITE_FEE, null, "카비테", "Cavite", "카비테");
+  if (zone && isFixed(zone)) return mk(Number(zone.fee), null, nk || nameKo, (full.match(/[A-Z].*$/) || [""])[0], nk);
   if (km != null && km > MAX_KM) return "far";
   if (km != null && km >= FAR_KM) return mk(FAR_FEE, null, spot || nameKo || "말씀하신 주소", spot || nameEn || "your address", `${km}km (20km 이상)`);
   if (!zone) return null;
@@ -127,10 +128,10 @@ export async function deliveryCtx(sb: any, st: any, msgs: Msg[], find = geo): Pr
   if (zoneT && /배달|배송/.test(text)) ask = true;
   if (!ask && !asked && !(addrish && zoneT)) return null;
   let place: Hit | null = null, km: number | null = null, zone = zoneT;
-  if (!(zoneT && isCavite(zoneT)) && (zoneT || addrish || asked)) {
+  if (!(zoneT && isFixed(zoneT)) && (zoneT || addrish || asked)) {
     for (const q of queries(text)) {
       const h = await find(sb, q); if (!h) continue;
-      const zh = /cavite/i.test(h.addr.replace(/cavite\s*(st\b|street)/gi, "")) ? (st.delivery_zones || []).find(isCavite) : zoneOf(st.delivery_zones, h.addr);
+      const zh = /cavite/i.test(h.addr.replace(/cavite\s*(st\b|street)/gi, "")) ? (st.delivery_zones || []).find((z: any) => /^카비테/.test(z.name)) : zoneOf(st.delivery_zones, h.addr);
       if (zoneT && zh && zh.name !== zoneT.name) continue;   // 손님이 말한 지역과 다른 곳이 검색됨 → 믿지 않음
       if (zoneT && !zh) continue;
       if (!zoneT && (words(q).length < 2 || words(h.name).some((w) => !WEAK.has(w) && !words(q).includes(w)))) continue;   // 지역 이름이 없으면 건물 이름이 확실히 같을 때만
@@ -143,7 +144,7 @@ export async function deliveryCtx(sb: any, st: any, msgs: Msg[], find = geo): Pr
   return { quote: b && b !== "far" ? b : null, far: b === "far", ask, looked: !!(zoneT || addrish || asked), km };
 }
 export function feeTable(st: any) {
-  return `DELIVERY FEES (DeliveryK, owner 2026-12-30): Cavite = ₱${CAVITE_FEE} always. Any address ${FAR_KM} km or more from the store = ₱${FAR_FEE} always, whatever the area. These two are the same for any order amount (no free delivery, no minimum order). Otherwise by area: ` +
+  return `DELIVERY FEES (DeliveryK, owner 2026-12-30): Cavite and Laguna = ₱500 always. Any address ${FAR_KM} km or more from the store = ₱${FAR_FEE} always, whatever the area. These are the same for any order amount (no free delivery, no minimum order). Otherwise by area: ` +
     (st?.delivery_zones || []).map((z: any) => `${z.name}: ${Number(z.fee) ? "₱" + z.fee : "free"}${Number(z.free_over) > 0 && Number(z.fee) ? ` (free for orders of ₱${z.free_over} or more)` : ""}`).join(" | ") + ". The fee does not depend on the order amount except the free delivery shown. Do not mention any minimum order amount as a condition for delivery. Areas not listed: ask for the exact address.";
 }
 export function deliveryNote(c: Ctx | null): string {
