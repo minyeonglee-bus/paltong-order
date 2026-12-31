@@ -691,6 +691,7 @@ function errMsg(e){
     [/birthday_locked/, ["생일은 한 번만 등록할 수 있어요. 바꾸려면 가게에 문의해주세요", "Birthday can only be set once. Please contact us to change it"]],
     [/birthday_invalid/, ["생일 날짜를 확인해주세요", "Please check the date"]],
     [/price_pin_wrong/, ["가격 비밀번호가 틀렸어요", "Wrong price password"]],
+    [/together_wait/, ["🔒 손님이 '네/아니요'로 답하기 전에는 배정·출발을 할 수 없어요", "🔒 Wait for the customer's Yes/No before assigning or sending out"]],
     [/rider_app_only/, ["🛵 배정된 기사가 기사 앱에서 출발·도착·완료를 눌러야 해요 (급하면 🔓 기사 앱 대신 처리)", "🛵 The assigned rider must press start / arrived / done in the rider app"]],
     [/admin_set_items_done/, ["Supabase에서 sql/52-done-price-edit.sql 을 먼저 실행하세요", "Run sql/52-done-price-edit.sql in Supabase first"]],
     [/cancel_req_done/, ["이미 처리된 취소 요청이에요", "This cancel request was already handled"]],
@@ -801,6 +802,7 @@ function makeSupabaseApi(){
     async setMenuPrice(itemId, patch, pin){ unwrap(await sb.rpc("admin_set_menu_price", { p_item: itemId, p_patch: patch, p_pin: String(pin || "") })); },
     async payfromMatches(last4, id){ return unwrap(await sb.rpc("admin_payfrom_matches", { p_last4: String(last4), p_order: id })) || []; },   // 🛡 같은 계좌 쿠폰 주문 (11/24)
     async checkPricePin(pin){ return !!unwrap(await sb.rpc("admin_check_price_pin", { p_pin: String(pin || "") })); },
+    async togetherSet(id, yes, pin){ return unwrap(await sb.rpc("admin_together_set", { p_order: id, p_yes: yes, p_pin: String(pin || "") })); },   // 🔓 같이 배송 답 직접 입력 (12/31)
     async riderForce(id, status, pin, reason){ return unwrap(await sb.rpc("admin_rider_force", { p_order: id, p_status: status, p_pin: String(pin || ""), p_reason: reason })); },   // 🔓 기사 앱 대신 처리 (12/1)
     async changePricePin(oldPin, newPin){ unwrap(await sb.rpc("admin_change_price_pin", { p_old: String(oldPin || ""), p_new: String(newPin || "") })); },
     onMenuStatus(cb){

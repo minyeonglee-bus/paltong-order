@@ -181,7 +181,7 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="config.js"></script>
 <script src="menu.js?v=20261117"></script>
-<script src="common.js?v=20261231a"></script>
+<script src="common.js?v=20261231b"></script>
 <script src="qrcode.js"></script>
 <script src="printer.js?v=20261216a"></script>
 <script src="admin-i18n.js"></script>
@@ -1102,8 +1102,10 @@ function cardHTML(o){
     const cooking = !pick && !dine && !o.cooked_at;   // 🍳 조리 완료 전에는 기사 배정·배송 출발 안 보임 (12/2)
     action = `<div class="sum-row total"><span>${o.payment === "credit" ? L("📒 외상", "📒 Credit") : isOnlinePay(o.payment) ? (extraDue(o) ? L("결제완료 ", "Paid ") + peso(o.paid_total) + L(" + 추가분", " + add-on") : L("결제완료", "Paid")) : "현금 수령 예정"}</span><b>${peso(o.total)}</b></div>
       ${!pick && !dine && o.together_asked_at ? `<p class="hint" style="margin:4px 0;font-weight:700;color:${o.together_ok == null ? "#b45309" : o.together_ok ? "#15803d" : "#b91c1c"}">${o.together_ok == null ? L("❓ 근처 배달과 같이 가도 되는지 물어봄 · 답 기다리는 중", "❓ Asked if OK to deliver with nearby orders · waiting for reply") : o.together_ok ? L("✅ 손님 OK · 근처 배달과 같이 보내세요", "✅ Customer OK · deliver with nearby orders") : L("🚚 손님이 외부배송을 원해요 · 라라무브 등으로 예약하세요", "🚚 Customer wants an outside courier · book Lalamove etc.")}</p>` : ""}
-      ${!pick && !dine && o.cooked_at ? `<p class="hint" style="margin:4px 0;color:#0f766e;font-weight:700">🍳 ${L("조리 완료", "Food ready")} · ${fmtTime(o.cooked_at)}${o.rider_id || isStaffDlv(o) ? "" : ` — ${L("아래에서 기사를 배정하세요 (바로 옆이면 Staff)", "assign a rider below (Staff if it's next door)")}`}</p>` : ""}
-      <div class="btn-row"><button class="ghost-btn sm" data-act="print">🖨 영수증 인쇄${printed[o.id] ? " (다시)" : ""}</button>${pick ? `<button class="primary-btn sm" data-act="ready">🔔 준비 완료 (손님 알림)</button>` : cooking ? `<button class="primary-btn sm green" data-act="cookdone">🍳 ${L("조리 완료", "Food ready")}</button>` : riderOnly ? "" : `<button class="primary-btn sm" data-act="deliver">${o.rider_id ? "🛵 배송 출발" : isStaffDlv(o) ? L("🧑‍🍳 직원 배달 출발", "🧑‍🍳 Staff out for delivery") : L("🚚 외부 배송 (라라무브 등)", "🚚 External delivery")}</button>`}</div>
+      ${togetherWait(o) ? `<p class="hint" style="margin:4px 0;color:#b91c1c;font-weight:700">🔒 ${L("손님이 '네/아니요'로 답하기 전에는 기사 배정·출발을 할 수 없어요", "Locked: you can't assign or send out until the customer answers Yes/No")}</p>
+      <div class="btn-row"><button class="ghost-btn sm" data-act="tgyes">🔓 ${L("손님 답: 네", "Customer said Yes")}</button><button class="ghost-btn sm" data-act="tgno">🔓 ${L("손님 답: 아니요", "Customer said No")}</button></div><p class="hint" style="margin:2px 0">${L("관리자 비밀번호 필요", "Admin password needed")}</p>` : ""}
+      ${!pick && !dine && o.cooked_at ? `<p class="hint" style="margin:4px 0;color:#0f766e;font-weight:700">🍳 ${L("조리 완료", "Food ready")} · ${fmtTime(o.cooked_at)}${o.rider_id || isStaffDlv(o) || togetherWait(o) ? "" : ` — ${L("아래에서 기사를 배정하세요 (바로 옆이면 Staff)", "assign a rider below (Staff if it's next door)")}`}</p>` : ""}
+      <div class="btn-row"><button class="ghost-btn sm" data-act="print">🖨 영수증 인쇄${printed[o.id] ? " (다시)" : ""}</button>${pick ? `<button class="primary-btn sm" data-act="ready">🔔 준비 완료 (손님 알림)</button>` : cooking ? `<button class="primary-btn sm green" data-act="cookdone">🍳 ${L("조리 완료", "Food ready")}</button>` : riderOnly || togetherWait(o) ? "" : `<button class="primary-btn sm" data-act="deliver">${o.rider_id ? "🛵 배송 출발" : isStaffDlv(o) ? L("🧑‍🍳 직원 배달 출발", "🧑‍🍳 Staff out for delivery") : L("🚚 외부 배송 (라라무브 등)", "🚚 External delivery")}</button>`}</div>
       ${riderOnly && !cooking ? riderHint(L("출발", "start")) : ""}
       <div class="hint" style="margin-top:6px" ${pick ? "hidden" : ""}>배달비 ${peso(o.delivery_fee)} ${o.fee_source ? `<span class="en">${feeSrcLabel(o)}</span>` : ""} <button class="chip" data-act="editfee">✏️ 배달료 수정</button></div>
       ${o.receipt_path ? `<div class="btn-row"><button class="ghost-btn sm" data-act="showrc">영수증 사진 보기</button></div>` : ""}`;
@@ -1254,6 +1256,12 @@ const notifyCustomer = o => !PT.isDine(o) && o.source !== "external" && o.status
 const unlockUntil = {};
 const priceUnlocked = o => o.status === "done" && api.priceUnlock && api.priceUnlock[o.id] != null && (unlockUntil[o.id] || 0) > Date.now();
 /* 🔓 기사 앱 대신 처리 — 기사 폰이 꺼졌을 때 등 (관리자 비밀번호 + 사유, 사장님 푸시, 기록 남음) */
+// 🔒 같이 배송 답 전에는 배정·출발 막기 — 1/1 오전 8시까지 (사장님 12/31, sql/together_wait_lock.sql)
+const togetherWait = o => Date.now() < Date.parse("2027-01-01T08:00:00+08:00") && o.status === "confirmed" && !!o.together_asked_at && o.together_ok == null;
+async function togetherSet(o, yes){
+  const pin = await askPricePin(L(`${PT.orderCode(o)} 손님 답 '${yes ? "네 (같이 배송)" : "아니요 (외부배송)"}' 직접 입력 — 관리자 비밀번호`, `${PT.orderCode(o)} set customer answer '${yes ? "Yes" : "No"}' — admin password`)); if(pin == null) return;
+  try{ await api.togetherSet(o.id, yes, pin); toast(L("입력했어요. 이제 배정할 수 있어요", "Saved. You can assign now"), 3000); await loadOrders(); }catch(e){ toast(PT.errMsg(e), 4500); }
+}
 async function riderForce(o){
   const to = o.status === "confirmed" ? "delivering" : o.status === "delivering" ? (o.arrived_at ? "done" : (confirm(L("확인 = 배달 완료 / 취소 = 도착만 표시", "OK = Delivered / Cancel = Arrived only")) ? "done" : "arrived")) : null;
   if(!to) return;
@@ -2060,6 +2068,8 @@ async function act(o, a, btn){
   // 배달 출발: 픽업 · 우리 기사 배정 · 이미 라라무브 등 외부 링크가 있으면 바로 출발, 아니면 라라무브 링크 칸
   // (외부 주문은 우리 추적 링크가 자동으로 붙어 있어서 예전엔 이 칸이 안 떴음)
   if(a === "riderforce") return riderForce(o);
+  if(a === "tgyes" || a === "tgno") return togetherSet(o, a === "tgyes");
+  if(a === "deliver" && togetherWait(o)){ toast(PT.errMsg("together_wait"), 4000); return; }
   if(["deliver", "done"].includes(a) && o.rider_id && o.order_type !== "pickup"){ toast(PT.errMsg("rider_app_only"), 4000); return; }
   if(a === "deliver" && (o.order_type === "pickup" || o.rider_id || isStaffDlv(o))){ await run({ status: "delivering" }, L(`#${o.order_no} 배달 출발`, `#${o.order_no} out for delivery`)); return; }
   if(a === "deliver"){   // 🚚 우리 기사 없음 = 라라무브·그랩 외부 배송: 공유 링크 필수 → 손님 채팅에 링크와 함께 바로 안내 (사장님 12/13)
@@ -3449,7 +3459,7 @@ function riderRowHTML(o){
   if(o.order_type === "pickup") return "";
   const r = o.rider_id ? riderById(o.rider_id) : null;
   if(["done","cancelled"].includes(o.status)) return r ? `<div class="hint" style="margin:6px 0 0">🛵 ${L("배달 기사", "Rider")}: <b data-raw>${esc(r.name)}</b></div>` : isStaffDlv(o) ? `<div class="hint" style="margin:6px 0 0">🧑‍🍳 ${L("직원이 직접 배달", "Delivered by staff")}</div>` : "";
-  if(o.status === "new") return "";
+  if(o.status === "new" || (togetherWait(o) && !r)) return "";
   // 12/2 흐름: 조리 완료 → 기사 배정 (이미 배정된 주문은 바꿀 수 있게 그대로 보여줌)
   if(!r && !isStaffDlv(o) && o.status !== "delivering" && !(o.status === "confirmed" && o.cooked_at))
     return o.status === "confirmed" ? `<div class="hint" style="margin:6px 0 0">🛵 ${L("기사 배정은 🍳 조리 완료 후에", "Assign a rider after 🍳 Food ready")}</div>` : "";
