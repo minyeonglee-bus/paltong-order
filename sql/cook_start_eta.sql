@@ -68,9 +68,9 @@ begin
       v_ko := '조리에 ' || case when v_c then '35' else '20~30' end || '분 ' || case when v_more then '이상' else '정도' end || ' 걸릴 것 같아요. 예상 시간이라 더 걸릴 수 있어요. 배달 시간은 별도이며, 거리와 교통 상황에 따라 달라요. 기다려 주셔서 감사합니다 🙏';
       v_en := 'Cooking should take ' || case when v_more then '35 minutes or more' when v_c then 'about 35 minutes' else 'about 20–30 minutes' end || '. This is an estimate and it may take longer. Delivery time is separate and depends on distance and traffic. Thank you for waiting 🙏';
     else
-      v_ko := format('현재 앞에 주문이 밀려 있어요. 조리에 %s 걸릴 것 같아요. 예상 시간이라 더 걸릴 수 있어요. 배달 시간은 별도이며, 거리와 교통 상황에 따라 달라요. 최대한 빨리 조리해서 보내드릴게요. 기다려 주셔서 감사합니다 🙏',
+      v_ko := format('현재 앞에 진행 중인 주문이 있어요. 조리에 %s 걸릴 것 같아요. 예상 시간이라 더 걸릴 수 있어요. 배달 시간은 별도이며, 거리와 교통 상황에 따라 달라요. 최대한 빨리 조리해서 보내드릴게요. 기다려 주셔서 감사합니다 🙏',
                      case when n >= 3 then '1시간 이상' else (30 + 10 * n) || '분 정도' end);
-      v_en := format('We have orders ahead of yours right now, so cooking should take %s. This is an estimate and it may take longer. Delivery time is separate and depends on distance and traffic. We''ll cook and send it out as fast as we can. Thank you for waiting 🙏',
+      v_en := format('There are orders in progress ahead of yours right now, so cooking should take %s. This is an estimate and it may take longer. Delivery time is separate and depends on distance and traffic. We''ll cook and send it out as fast as we can. Thank you for waiting 🙏',
                      case when n >= 3 then '1 hour or more' else 'about ' || (30 + 10 * n) || ' minutes' end);
     end if;
     -- "조리를 시작" 안내는 배달K·웹에서 따로 나가므로 시간만

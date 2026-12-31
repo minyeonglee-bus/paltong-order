@@ -22,9 +22,9 @@ begin
   elsif n = 0 then
     v_when := format('조리에 20~30분 정도 걸려서, %s~%s쯤 완성될 것 같아요.', to_char(l + interval '20 minutes', 'FMHH24"시" MI"분"'), to_char(l + interval '30 minutes', 'FMHH24"시" MI"분"'));
   elsif n >= 3 then
-    v_when := format('앞에 주문이 밀려 있어 조리에 1시간 이상 걸려서, %s 이후에 완성될 것 같아요.', to_char(l + interval '1 hour', 'FMHH24"시" MI"분"'));
+    v_when := format('앞에 진행 중인 주문이 있어 조리에 1시간 이상 걸려서, %s 이후에 완성될 것 같아요.', to_char(l + interval '1 hour', 'FMHH24"시" MI"분"'));
   else
-    v_when := format('앞에 주문이 밀려 있어 조리에 %s분 정도 걸려서, %s쯤 완성될 것 같아요.', 30 + 10 * n, to_char(l + make_interval(mins => 30 + 10 * n), 'FMHH24"시" MI"분"'));
+    v_when := format('앞에 진행 중인 주문이 있어 조리에 %s분 정도 걸려서, %s쯤 완성될 것 같아요.', 30 + 10 * n, to_char(l + make_interval(mins => 30 + 10 * n), 'FMHH24"시" MI"분"'));
   end if;
   insert into public.dk_outbox (dk_ref, body) values (new.dk_id,
     '🔔 [조리시간안내]' || E'\n안녕하세요, 빨통입니다. 마감 시간(7:50~8:00)이라 접수 안내가 늦어질 수 있어요. 죄송합니다 🙏\n'

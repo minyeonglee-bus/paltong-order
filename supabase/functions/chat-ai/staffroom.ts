@@ -17,12 +17,12 @@ export function pendingAsk(msgs: Msg[], isAck: (t: string) => boolean) {
   return { ask, others };
 }
 
-// 🍳 앞에서 조리 중인 주문 수 → 안내 문구 (사장님 12/24: 1개 = 40분, 2개 = 50분 · 12/29: 3개 이상 = 1시간 이상, 예상보다 더 걸릴 수 있다고 꼭 알림 · 12/31: 몇 개인지는 말하지 않고 "밀려 있어요"만). 웹 채팅·배달K 공통
+// 🍳 앞에서 조리 중인 주문 수 → 안내 문구 (사장님 12/24: 1개 = 40분, 2개 = 50분 · 12/29: 3개 이상 = 1시간 이상, 예상보다 더 걸릴 수 있다고 꼭 알림 · 12/31: 몇 개인지는 말하지 않고 "앞에 진행 중인 주문이 있어요"만). 웹 채팅·배달K 공통
 export function busyReply(ahead: number) {
   const long = ahead >= 3, min = 30 + 10 * ahead;
   return {
-    ko: `현재 앞에 주문이 밀려 있어요. 조리에 ${long ? "1시간 이상" : `${min}분 정도`} 걸릴 것 같아요. 예상 시간이라 더 걸릴 수 있어요. 배달 시간은 별도이며, 거리와 교통 상황에 따라 달라요. 최대한 빨리 조리해서 보내드릴게요. 기다려 주셔서 감사합니다 🙏`,
-    en: `We have orders ahead of yours right now, so cooking should take ${long ? "1 hour or more" : `about ${min} minutes`}. This is an estimate and it may take longer. Delivery time is separate and depends on distance and traffic. We'll cook and send it out as fast as we can. Thank you for waiting 🙏`,
+    ko: `현재 앞에 진행 중인 주문이 있어요. 조리에 ${long ? "1시간 이상" : `${min}분 정도`} 걸릴 것 같아요. 예상 시간이라 더 걸릴 수 있어요. 배달 시간은 별도이며, 거리와 교통 상황에 따라 달라요. 최대한 빨리 조리해서 보내드릴게요. 기다려 주셔서 감사합니다 🙏`,
+    en: `There are orders in progress ahead of yours right now, so cooking should take ${long ? "1 hour or more" : `about ${min} minutes`}. This is an estimate and it may take longer. Delivery time is separate and depends on distance and traffic. We'll cook and send it out as fast as we can. Thank you for waiting 🙏`,
   };
 }
 
