@@ -380,12 +380,34 @@ function orderHTML(o){
     <div class="row"><a class="btn ghost" href="tel:${esc(String(o.cust_phone || "").replace(/[^\d+]/g, ""))}">📞 ${T("손님 전화", "Call")}</a><a class="btn ghost" href="sms:${esc(String(o.cust_phone || "").replace(/[^\d+]/g, ""))}">💬 SMS</a></div>
     ${act}</div>`;
 }
+// 🔢 2건 이상 배달 중이면 "가까운 순 말고 주문순" 알림 (사장님 12/31)
+let seqSeen = "";
+function seqLive(){ return orders.filter(o => o.status === "delivering").sort((a, b) => a.created_at.localeCompare(b.created_at)); }
+function seqText(l){ return l.map((o, i) => `${i + 1}. #${o.order_no}`).join("  →  "); }
+function seqAlert(){
+  const l = seqLive(), k = l.map(o => o.id).join();
+  if(l.length < 2){ seqSeen = k; const x = $("seqpop"); if(x) x.remove(); return; }
+  const had = seqSeen.split(",");
+  if(l.every(o => had.includes(o.id))) { seqSeen = k; return; }   // 완료돼서 줄어든 것뿐이면 다시 안 띄움
+  seqSeen = k;
+  let d = $("seqpop"); if(!d){ d = document.createElement("div"); d.id = "seqpop"; document.body.appendChild(d); }
+  d.style.cssText = "position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;padding:20px";
+  d.innerHTML = `<div style="background:#fff;color:#111;border-radius:16px;padding:22px;max-width:380px;width:100%;text-align:center"><div style="font-size:40px">⚠️</div>
+    <b style="font-size:20px;display:block;margin:6px 0">${T("주문순으로 배달하세요", "Deliver by ORDER TIME")}</b>
+    <p style="margin:0 0 12px">${T("가까운 순이 아니라 먼저 주문한 손님부터 가 주세요.", "Not the nearest first. Go to the customer who ordered first.")}</p>
+    <p style="font-size:18px;font-weight:800;margin:0 0 16px">${l.map((o, i) => `${i + 1}. #${esc(o.order_no)} · ${tm(o.created_at)}`).join("<br>")}</p>
+    <button class="btn red" style="width:100%">${T("확인했어요", "OK, got it")}</button></div>`;
+  d.querySelector("button").onclick = () => d.remove();
+  beep(); if(navigator.vibrate) navigator.vibrate([300, 150, 300, 150, 300]);
+}
 function renderList(){
   if(!me) return;
+  seqAlert();
   const open = orders.filter(o => !["done","cancelled"].includes(o.status)), closed = orders.filter(o => ["done","cancelled"].includes(o.status));
   const openE = errands.filter(e => ["assigned","going"].includes(e.status)), closedE = errands.filter(e => !["assigned","going"].includes(e.status));
   $("list").innerHTML = (openE.length ? `<h2>🧾 ${T("가게 심부름", "Store errands")} <span class="n" style="background:#e07b1a">${openE.length}</span></h2>${openE.map(errandHTML).join("")}` : "")
     + `<h2>${T("내 배달", "My deliveries")} ${open.length ? `<span class="n">${open.length}</span>` : ""}</h2>`
+    + (seqLive().length > 1 ? `<div class="money cash" style="display:block;margin:0 0 10px"><b>⚠️ ${T("주문순으로 배달하세요 (가까운 순 X)", "Deliver by order time (not nearest first)")}</b><br>${esc(seqText(seqLive()))}</div>` : "")
     + (open.length ? open.map(orderHTML).join("") : `<div class="empty"><div>🛵</div>${onDuty ? T("배정된 주문이 없어요. 매장에서 배정하면 여기에 떠요.", "No deliveries yet. Orders appear here when the store assigns them.") : T("근무를 시작하고 배정을 기다리세요.", "Start your shift and wait for an order.")}</div>`)
     + (closed.length || closedE.length ? `<h2>${T("오늘 완료", "Completed")} <span class="n" style="background:var(--muted)">${closed.length + closedE.length}</span></h2><div class="done-list">${closedE.map(e => `<div class="ord"><div class="oh"><span class="no" style="font-size:18px;color:#e07b1a">🧾</span><span>${esc(e.title)}</span><span class="t">${e.status === "done" ? "✅ " + tm(e.done_at) + (e.spent != null ? " · " + peso(e.spent) : "") : T("취소됨", "Cancelled")}</span></div></div>`).join("")}${closed.map(o => `<div class="ord"><div class="oh"><span class="no" style="font-size:20px">#${esc(o.order_no)}</span><span>${esc(o.cust_name)}</span><span class="t">${o.status === "done" ? "✅ " + tm(o.delivered_at) : T("취소", "Cancelled")}</span></div></div>`).join("")}</div>` : "");
   orders.forEach(o => { delete o._new; }); errands.forEach(e => { delete e._new; });
