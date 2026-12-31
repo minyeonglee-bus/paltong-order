@@ -110,7 +110,7 @@ async function cookingAhead(own: any = null) {
 // 앞 주문이 없고(다 배달 중 등) 본인 주문이 조리 중 → 치킨 35분(다른 음식도 있으면 35분 이상), 그 외 20~30분 안내 (사장님 12/16·12/29, soloReply). 예약 주문은 제외
 const cookingNote = (own: any, ahead: number) => isCooking(own) && !own.scheduled_at && ahead === 0
   ? `\nCOOKING NOW, NOTHING AHEAD\nCOOKING REPLY (ko): ${soloReply(own).ko}\nCOOKING REPLY (en): ${soloReply(own).en}` : "";
-function storeInfoText(st: any, cooking = 0) {
+function storeInfoText(st: any, cooking = 0, own: any = null) {
   // FAQ 는 한국어 원문 + 영어 둘 다 (한국 손님에게는 사장님 문구 그대로)
   const faq = (st?.chat_faq || []).map((f: any) => `Q: ${f.q}${f.q_en ? " / " + f.q_en : ""}\nA (Korean): ${f.a}${f.a_en ? `\nA (English): ${f.a_en}` : ""}`).join("\n\n");
   return [
@@ -122,7 +122,7 @@ function storeInfoText(st: any, cooking = 0) {
     `Usual time: about ${st?.default_eta || 40} min`,
     `Chicken (치킨, 영계통구이) cooking time with no orders ahead: about ${CHICKEN_MIN} min (${CHICKEN_MIN} min or more / ${CHICKEN_MIN}분 이상 if ordered together with other dishes), cooking only — delivery time is separate, and it may take longer`,
     `Orders cooking ahead of this customer: ${cooking}`,
-    cooking > 0 ? `BUSY REPLY (ko): ${busyReply(cooking).ko}\nBUSY REPLY (en): ${busyReply(cooking).en}` : "",
+    cooking > 0 ? `BUSY REPLY (ko): ${busyReply(cooking, own).ko}\nBUSY REPLY (en): ${busyReply(cooking, own).en}` : "",
     st?.ai_chat_notes ? `Owner notes: ${st.ai_chat_notes}` : "",
     `FAQ:\n${faq}`,
   ].filter(Boolean).join("\n");
@@ -327,7 +327,7 @@ async function handleDk(req: Request, dk: any) {
   orderText += deliveryNote(deliv);
   const convo = msgs.map((m: any) => `${m.side === "cust" ? "CUSTOMER" : "STORE"}: ${m.img ? "[photo]" : m.text}${m.tr && m.tr !== m.text ? ` (translation: ${m.tr})` : ""}`).join("\n");
   const dkNotes = st?.ai_dk_notes ? `\nDeliveryK notes from the owner: ${st.ai_dk_notes}` : "\nDeliveryK notes from the owner: (none)";
-  const user = `STORE INFO\n${storeInfoText(krwView(st, own, last.text), ahead).replace(/\nDelivery zones:[^\n]*/, "")}\n${feeTable(st)}${dkNotes}\n\nMENU\n${await loadMenu()}\n\nORDER\n${orderText}\n\nCHAT SO FAR (oldest first; reply to the latest CUSTOMER message)\n<chat>\n${convo}\n</chat>`;
+  const user = `STORE INFO\n${storeInfoText(krwView(st, own, last.text), ahead, own).replace(/\nDelivery zones:[^\n]*/, "")}\n${feeTable(st)}${dkNotes}\n\nMENU\n${await loadMenu()}\n\nORDER\n${orderText}\n\nCHAT SO FAR (oldest first; reply to the latest CUSTOMER message)\n<chat>\n${convo}\n</chat>`;
   if (dk.dry) return json({ user });
 
   const key = anthropicKey();
@@ -438,7 +438,7 @@ Deno.serve(async (req) => {
   }
   const ahead = await cookingAhead(own);
   orderText += cookingNote(own, ahead) + pointsNote(st, own, last.body || "");
-  const storeInfo = storeInfoText(krwView(st, own, last.body || ""), ahead);
+  const storeInfo = storeInfoText(krwView(st, own, last.body || ""), ahead, own);
 
   const convo = [...(msgs || [])].reverse().slice(-16).map((m: any) =>
     `${m.sender === "cust" ? "CUSTOMER" : m.sender === "admin" ? "STAFF" : "STORE BOT"}: ${(m.body || "").slice(0, 600)}`).join("\n");
