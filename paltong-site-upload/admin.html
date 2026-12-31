@@ -4174,7 +4174,7 @@ function parseOrderPaste(raw){
     const rest = all.filter(n => !feeNums.includes(n));
     if(rest.length){ const mx = Math.max(...rest); out.amount = out.fee && rest.includes(mx - out.fee) ? mx - out.fee : mx; } }
   // 합계가 적혀 있으면 음식값 + 배달비와 맞는지 확인
-  if(out.total != null && out.amount != null && out.amount + (out.fee || 0) !== out.total) out.mismatch = true;
+  if(out.total != null && out.amount != null && out.amount + (out.fee || 0) !== out.total && out.amount + (out.fee || 0) - (out.points || 0) !== out.total) out.mismatch = true;
   const pay = (out.payment || text).toLowerCase();
   out.payKey = /gcash|지캐시/.test(pay) ? "gcash" : /maya|paymaya/.test(pay) ? "maya" : /bank|metrobank|bdo|bpi|계좌|이체|transfer/.test(pay) ? "bank" : /cash|cod|현금/.test(pay) ? "cash" : null;
   out.memoLabeled = out.memo.slice(); out.loose = loose;
@@ -4406,7 +4406,9 @@ async function dkAutoCreate(x){
     if(items.length) await api.setItems(r.id, items).catch(() => {});
     if(pickup) await api.updateOrder(r.id, { order_type: "pickup", fee_source: "pickup" }).catch(() => {});
     const pts = Math.min(amount, Math.max(0, Math.round(+p.points || 0)));
-    if(pts) await api.updateOrder(r.id, { store_discount: pts, store_discount_label: "포인트 공제" }).catch(() => {});
+    if(pts && r.total > 0) await api.updateOrder(r.id, { store_discount: pts, store_discount_label: "포인트 공제",   // 약속한 무료 주문(₱0)은 그대로
+      ...((p.payKey || "cash") !== "cash" ? { paid_total: amount - pts + (pickup ? 0 : Math.round(+p.fee || 0)) } : {}) })
+      .catch(e => toast(L("포인트 공제 저장 실패: ", "Points not saved: ") + PT.errMsg(e), 5000));
     await api.dkInboxSet(x.id, "done", r.id).catch(() => {});
     return { id: r.id, code: `DK-${r.order_no}`, name: p.name || dkId, total: amount - pts + (pickup ? 0 : Math.round(+p.fee || 0)), mismatch: !!p.mismatch || items.some(l => !(l.unitPrice > 0)) };
   }catch(e){
@@ -4454,7 +4456,27 @@ async function loadDkInbox(first){
 /* 배달K 웹 카드에는 메뉴별 가격이 없음 → 지난 DK 주문(같은 이름·옵션)의 가격을 붙여서 DK 메뉴 줄 형식("이름 770 ₱ ( half ) x 1")으로
    못 찾은 줄은 그대로 (메뉴판에서 찾거나 가격 입력 필요) — 합계가 안 맞으면 외부 주문 창이 경고 */
 const dkKey = s => String(s || "").toLowerCase().replace(/[^a-z0-9가-힣]/g, "");
+/* ⭐ 배달K 포인트 할인 자동 (사장님 12/31): 배달K가 포인트 줄을 안 보내줘도 메뉴 + 배달비 − 합계 = 포인트.
+   모든 메뉴 줄에 배달K 가격이 있고 배달비·합계가 다 있을 때만 (하나라도 없으면 그대로 두고 직원이 확인) */
+function dkAddPoints(text){
+  const t = String(text || ""), n = s => +String(s).replace(/,/g, "");
+  if(/^\s*포인트\s*공제\s*[:：]/m.test(t)) return t;
+  let sum = 0, cnt = 0, fee = null, total = null;
+  for(const raw of t.split("\n")){
+    const l = raw.trim(); let m;
+    if((m = /^배달비\s*[:：]\s*([\d,]+)/.exec(l))){ fee = n(m[1]); continue; }
+    if((m = /^합계\s*[:：]\s*([\d,]+)/.exec(l))){ total = n(m[1]); continue; }
+    if(/^[^:：]{1,12}[:：]/.test(l) || !/\s[x×]\s*\d{1,3}$/.test(l)) continue;
+    m = /^.+?\s([\d,]+)\s*₱(?:\s*\((.*)\))?\s*[x×]\s*(\d{1,3})$/.exec(l);
+    if(!m) return t;   // 가격 없는 메뉴 → 계산 안 함
+    sum += (n(m[1]) + [...(m[2] || "").matchAll(/\+\s*([\d,]+)\s*₱/g)].reduce((a, x) => a + n(x[1]), 0)) * n(m[3]); cnt++;
+  }
+  if(!cnt || fee == null || total == null) return t;
+  const pts = sum + fee - total;
+  return pts > 0 && pts < sum ? `${t}\n포인트 공제: ${pts}` : t;
+}
 async function dkPriceText(text){
+  text = dkAddPoints(text);
   let hist = [];
   try{ hist = await api.dkPriceHistory(); }catch(e){ return text; }
   const map = new Map();
