@@ -202,6 +202,8 @@ function errText(e){
   const m = String((e && (e.message || e.error_description)) || e || "");
   if(/Invalid login credentials/i.test(m)) return T("휴대폰번호 또는 비밀번호가 맞지 않아요", "Wrong number or password");
   if(/not_rider/.test(m)) return T("기사로 등록되지 않은 계정이에요. 매장에 문의하세요", "This account is not a rider. Please ask the store");
+  const sq = m.match(/seq_(first|pickup):(\S+)/);   // 🔒 주문순 잠금 (sql/rider_seq_lock.sql)
+  if(sq) return sq[1] === "pickup" ? T(`🔒 먼저 들어온 ${sq[2]}부터 픽업해 주세요`, `🔒 Pick up ${sq[2]} first — it was ordered earlier`) : T(`🔒 먼저 들어온 ${sq[2]}부터 배달해 주세요`, `🔒 Deliver ${sq[2]} first — it was ordered earlier`);
   if(/not_ready/.test(m)) return T("아직 출발할 수 없어요 — 매장에서 결제 확인·조리 완료 후 눌러주세요", "Not ready yet — wait for the store to confirm payment");
   if(/not_delivering/.test(m)) return T("먼저 '픽업·출발'을 눌러주세요", "Tap 'Picked up' first");
   if(/not_your_errand/.test(m)) return T("다른 기사에게 맡긴 심부름이에요", "This errand belongs to another rider");
@@ -364,11 +366,20 @@ function moneyHTML(o){
   return due ? `<div class="money cash"><span>⚠️ ${T("추가금 미결제 — 매장 확인", "Extra unpaid — ask store")}</span><big>${peso(due)}</big></div>`
              : `<div class="money paid"><span>✅ ${T("결제 완료 — 돈 받지 마세요", "Paid — do not collect")}</span><big>${peso(o.total)}</big></div>`;
 }
+// 🔒 주문순 잠금: 먼저 들어온 주문이 남아 있으면 그 주문을 돌려줌 (사장님 1/2)
+function seqBlock(o){
+  const t = x => new Date(x.created_at).getTime(), before = x => x.id !== o.id && (t(x) < t(o) || (t(x) === t(o) && x.id < o.id));
+  const l = o.status === "delivering" && !o.arrived_at ? orders.filter(x => x.status === "delivering" && !x.arrived_at && before(x))
+    : o.status === "confirmed" && o.cooked_at ? orders.filter(x => x.status === "confirmed" && x.cooked_at && before(x)) : [];
+  return l.sort((a, b) => t(a) - t(b))[0] || null;
+}
 function orderHTML(o){
+  const lock = seqBlock(o);
   const s = o.status === "delivering" && o.arrived_at ? ["배송 도착", "Arrived", "#e07b00"] : o.status === "confirmed" && o.cooked_at ? ["🍳 조리 완료 · 픽업하세요", "Food ready · pick up", "#0f766e"] : (ST[o.status] || [o.status, o.status, "#888"]), live = o.status === "delivering";
   const items = (o.items || []).map(i => `${i.svc ? "🎁" : ""}${esc(LANG === "en" ? (i.en || i.name) : i.name)} ×${i.qty}`).join(", ");
   let act;
-  if(o.status === "confirmed" && o.cooked_at) act = `<div class="row"><a class="btn ghost" href="${nav(storeLoc || {})}" target="_blank" rel="noopener" ${storeLoc ? "" : "hidden"}>🏪 ${T("가게", "Store")}</a><button class="btn red" data-pick="${o.id}" style="${storeLoc ? "" : "grid-column:1/-1"}">🛵 ${T("픽업·출발", "Picked up · Go")}</button></div>`;
+  if(lock) act = `<div class="wait">🔒 ${live ? T(`#${esc(lock.order_no)} 먼저 배달하세요. 끝나면 길안내와 버튼이 열려요.`, `Deliver #${esc(lock.order_no)} first. Map and buttons open after that.`) : T(`#${esc(lock.order_no)} 먼저 픽업하세요. 그다음 이 주문이 열려요.`, `Pick up #${esc(lock.order_no)} first. This one opens after that.`)}</div>`;
+  else if(o.status === "confirmed" && o.cooked_at) act = `<div class="row"><a class="btn ghost" href="${nav(storeLoc || {})}" target="_blank" rel="noopener" ${storeLoc ? "" : "hidden"}>🏪 ${T("가게", "Store")}</a><button class="btn red" data-pick="${o.id}" style="${storeLoc ? "" : "grid-column:1/-1"}">🛵 ${T("픽업·출발", "Picked up · Go")}</button></div>`;
   else if(live) act = `<div class="row"><a class="btn blue" href="${nav(o)}" target="_blank" rel="noopener">🧭 ${T("구글 길안내", "Google Maps")}</a><a class="btn ghost" href="${nav(o, "waze")}" target="_blank" rel="noopener">🚙 Waze</a>
       ${o.arrived_at   /* 배송 도착 → 배송 완료 (배달K와 같은 단계, 사장님 11/21) */
         ? `<button class="btn green" data-done="${o.id}" style="grid-column:1/-1">✅ ${T("배송 완료", "Delivered")}</button>`
