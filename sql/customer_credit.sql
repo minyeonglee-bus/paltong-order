@@ -1,5 +1,5 @@
 -- 🎟 약속한 손님 할인 잔액 (사장님 1/3): 다음 주문부터 음식값에서 잔액이 0 이 될 때까지 자동 공제 + 첫 주문 1번 서비스 메뉴 자동 추가
--- 전화번호(뒤 10자리)로 알아봄 · 웹·배달K 공통 · 매장 테이블 제외 · 배달비는 공제 안 함 · 취소/삭제되면 잔액·서비스 자동 복구
+-- 전화번호(뒤 10자리)로 알아봄 · 웹·배달K 공통 · 매장 테이블 제외 · 할인되는 주문은 무료배달 (잔액에서 안 뺌, 기사 배달료는 원래 배달비 기준) · 취소/삭제되면 잔액·서비스 자동 복구
 -- 손님에게는 할인 금액만 안내하고 서비스 이야기는 하지 않음. 전화번호는 공개 저장소에 적지 않음 (DB 에만 등록)
 create table if not exists public.customer_credits (
   id bigserial primary key,
@@ -17,6 +17,7 @@ create table if not exists public.customer_credit_uses (
   order_id uuid primary key references public.orders(id) on delete cascade deferrable initially deferred,
   credit_id bigint not null references public.customer_credits(id) on delete cascade,
   amount int not null default 0 check (amount >= 0),
+  orig_fee int,                         -- 무료로 바꾸기 전 배달비 (기사 배달료 계산용)
   updated_at timestamptz not null default now()
 );
 create index if not exists customer_credit_uses_credit on public.customer_credit_uses(credit_id);
@@ -42,7 +43,8 @@ begin
     if not found then return new; end if;
     v_left := c.amount - (select coalesce(sum(x.amount), 0) from public.customer_credit_uses x where x.credit_id = c.id);
     v_amt := greatest(0, least(v_left, coalesce(new.subtotal, 0) - coalesce(new.store_discount, 0)));
-    insert into public.customer_credit_uses(order_id, credit_id, amount) values (new.id, c.id, v_amt);
+    insert into public.customer_credit_uses(order_id, credit_id, amount, orig_fee) values (new.id, c.id, v_amt, case when v_amt > 0 then nullif(new.delivery_fee, 0) end);
+    if v_amt > 0 and new.delivery_fee > 0 then new.delivery_fee := 0; end if;   -- 할인되는 동안 무료배달 (사장님 1/3)
     if v_amt > 0 then
       new.discount := v_amt; new.coupon_title := c_title;
       if new.source = 'external' then
@@ -56,7 +58,7 @@ begin
     begin
       perform public.push_send('🎟 약속한 손님 주문 · Promised discount',
         '끝번호 ' || right(c.phone10, 4) || ' · -₱' || to_char(v_amt, 'FM999,999') || ' · 남은 할인 left ₱' || to_char(v_left - v_amt, 'FM999,999')
-          || case when v_svc then ' · 🎁 서비스 자동 추가됨, 손님에게 서비스 말하지 않기 · Free items added, do not mention them to the customer' else '' end,
+          || case when v_amt > 0 then ' · 🛵 무료배달 free delivery' else '' end || case when v_svc then ' · 🎁 서비스 자동 추가됨, 손님에게 서비스 말하지 않기 · Free items added, do not mention them to the customer' else '' end,
         'credit-' || new.id, 'order');
     exception when others then null; end;
     return new;
@@ -91,7 +93,14 @@ begin
   else
     v_amt := least(v_left, coalesce(new.discount, 0));
   end if;
-  update public.customer_credit_uses set amount = v_amt, updated_at = now() where order_id = new.id and amount <> v_amt;
+  if v_amt > 0 and new.delivery_fee > 0 then   -- 할인되는 동안 무료배달, 원래 배달비는 기억
+    u.orig_fee := new.delivery_fee; new.delivery_fee := 0;
+  elsif v_amt = 0 and u.orig_fee is not null then   -- 할인이 없어지면 원래 배달비로
+    if new.delivery_fee = 0 then new.delivery_fee := u.orig_fee; end if;
+    u.orig_fee := null;
+  end if;
+  update public.customer_credit_uses set amount = v_amt, orig_fee = u.orig_fee, updated_at = now()
+   where order_id = new.id and (amount <> v_amt or orig_fee is distinct from u.orig_fee);
   return new;
 end $$;
 revoke execute on function public.orders_customer_credit() from public, anon, authenticated;
@@ -121,3 +130,16 @@ revoke execute on function public.orders_customer_credit_notify() from public, a
 drop trigger if exists orders_wait_notify_zcredit on public.orders;
 create trigger orders_wait_notify_zcredit after insert or update of status on public.orders
   for each row execute function public.orders_customer_credit_notify();
+
+-- 🛵 기사 배달료: 할인 손님의 무료배달이어도 원래 배달비 기준으로 지급
+alter table public.customer_credit_uses add column if not exists orig_fee int;
+do $do$
+declare d text := pg_get_functiondef('public.orders_rider_fee_auto'::regproc);
+begin
+  if position('customer_credit_uses' in d) = 0 then
+    d := replace(d, 'public.rider_fee_for(new.delivery_fee, new.cust_addr)',
+      'public.rider_fee_for(coalesce((select orig_fee from public.customer_credit_uses where order_id = new.id), new.delivery_fee), new.cust_addr)');
+    if position('customer_credit_uses' in d) = 0 then raise exception 'rider fee patch failed'; end if;
+    execute d;
+  end if;
+end $do$;
