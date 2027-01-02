@@ -510,6 +510,20 @@ async function autoTranslateKo(){
   }
 }
 /* 요청사항 한 줄 — 한글 화면은 한국어가 크게, 영어 화면은 영어가 크게, 원문은 아래 작게 */
+/* 🎟 약속한 손님(할인 잔액) 주문: 직원 안내 자동 표시 (사장님 1/3). 주문 카드에만 보임 — 영수증·손님 화면·기사앱에는 안 나옴 */
+function creditGuideHTML(o){
+  const svc = (o.items || []).filter(l => l.promo === "credit_svc"), on = /^이전 주문 할인/.test(o.coupon_title || "") && o.discount > 0;
+  if((!on && !svc.length) || ["done","cancelled"].includes(o.status)) return "";
+  const names = svc.map(l => `${EN() ? l.en || l.name : l.name}${(l.opts || []).some(c => /8pcs/.test(c.en || "")) ? L(" 8개", " 8 pcs") : ""}`).join(" + ");
+  const li = [];
+  if(on) li.push(L(`할인 ${peso(o.discount)}은 이미 자동으로 빠졌어요. DC를 직접 넣지 마세요.`, `The ${peso(o.discount)} discount is already applied. Do NOT add a DC by hand.`));
+  if(on && o.order_type !== "pickup") li.push(L("무료배달이에요. 기사 배달료는 평소대로 지급돼요.", "FREE DELIVERY. The rider's delivery fee is still paid as usual."));
+  if(on) li.push(o.total === 0 ? L("받을 돈 ₱0 — 돈 받지 마세요.", "Total is ₱0 — do NOT collect money.") : L(`배달K 금액 말고 주문웹 합계${o.total != null ? ` ${peso(o.total)}` : ""}만 받으세요.`, `Collect ONLY our total${o.total != null ? ` ${peso(o.total)}` : ""}, not the DeliveryK amount.`));
+  if(svc.length) li.push(L(`서비스 ${names} — 꼭 조리해서 같이 포장하세요.`, `FREE items: ${names} — cook and pack them with the order.`));
+  li.push(svc.length ? L("서비스와 남은 할인은 손님에게 말하지 마세요.", "Do NOT tell the customer about the free items or the remaining discount.") : L("남은 할인은 손님에게 말하지 마세요.", "Do NOT tell the customer how much discount is left."));
+  if(on) li.push(L("얼마냐고 물으면 주문웹 합계만 알려주세요.", "If the customer asks how much to pay, tell them only our total."));
+  return `<div style="margin:8px 0;padding:10px 12px;border:2px solid #f59e0b;border-radius:10px;background:#fffbeb;color:#78350f;font-size:14px;line-height:1.5"><b>📢 ${L("직원 안내 — 사장님이 할인을 약속한 손님", "STAFF NOTICE — customer with an owner-promised discount")}</b><ol style="margin:4px 0 0;padding-left:20px">${li.map(t => `<li>${esc(t)}</li>`).join("")}</ol></div>`;
+}
 function memoHTML(o){
   if(!o.memo) return "";
   const m = o.memo, han = PT.hasHangul(m);
@@ -1147,6 +1161,7 @@ function cardHTML(o){
            <button class="chip" data-copymap="https://www.google.com/maps/search/?api=1&query=${o.lat},${o.lng}">링크 복사</button>`
         : `<a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(o.cust_addr)}" target="_blank" rel="noopener">지도</a>`}
       ${memoHTML(o)}</div>
+      ${creditGuideHTML(o)}
     <div class="items">${itemsHTML}<div class="sum-row"><span>메뉴 합계</span><b>${peso(o.subtotal)}</b></div>
       ${o.store_discount && o.status !== "awaiting_payment" ? `<div class="sum-row" style="color:var(--green);font-weight:800"><span>🏷 ${esc(discText(o.store_discount_label))}</span><b>-${peso(o.store_discount)}</b></div>` : ""}
       ${o.discount ? (isDcTitle(o.coupon_title) ? `<div class="sum-row" style="color:var(--green);font-weight:800"><span>🏷 ${esc(o.coupon_title)}</span><b>-${peso(o.discount)}</b></div>` : `<div class="sum-row" style="color:var(--green);font-weight:800"><span>🎟 쿠폰 할인 <span class="en" data-raw>${esc(o.coupon_title||"")}</span></span><b>-${peso(o.discount)}</b></div>`) : ""}
