@@ -100,10 +100,10 @@ drop trigger if exists orders_promo_zcredit on public.orders;
 create trigger orders_promo_zcredit before insert or update on public.orders
   for each row execute function public.orders_customer_credit();
 
--- 조리 시작 때 손님에게 할인 안내 (서비스는 말하지 않음, 주문당 1번)
+-- 조리 시작 때 손님에게 할인 안내 (주문당 1번). 총 약속 금액·남은 금액·서비스는 말하지 않음 (사장님 1/3)
 create or replace function public.orders_customer_credit_notify() returns trigger
 language plpgsql security definer set search_path = public as $$
-declare c public.customer_credits; u public.customer_credit_uses; v_left int; p text := 'FM999,999';
+declare c public.customer_credits; u public.customer_credit_uses;
 begin
   if new.status <> 'confirmed' then return null; end if;
   if tg_op = 'UPDATE' and coalesce(old.status, '') not in ('new', 'accepted', 'awaiting_payment', 'receipt_submitted') then return null; end if;
@@ -111,14 +111,9 @@ begin
   if not found then return null; end if;
   begin
     select * into c from public.customer_credits where id = u.credit_id;
-    v_left := c.amount - (select coalesce(sum(x.amount), 0) from public.customer_credit_uses x where x.credit_id = c.id);
     perform public.chat_bot_post2(new.id,
-      c.msg_ko || E'\n이번 주문 할인: -₱' || to_char(u.amount, p)
-        || case when new.total is not null then E'\n결제하실 금액: ₱' || to_char(new.total, p) || case when coalesce(new.delivery_fee, 0) > 0 then ' (배달비 ₱' || to_char(new.delivery_fee, p) || ' 포함)' else '' end else '' end
-        || case when v_left > 0 then E'\n남은 할인 ₱' || to_char(v_left, p) || '은 다음 주문에서 이어서 할인해드려요.' else '' end,
-      c.msg_en || E'\nDiscount on this order: -₱' || to_char(u.amount, p)
-        || case when new.total is not null then E'\nAmount to pay: ₱' || to_char(new.total, p) || case when coalesce(new.delivery_fee, 0) > 0 then ' (incl. ₱' || to_char(new.delivery_fee, p) || ' delivery)' else '' end else '' end
-        || case when v_left > 0 then E'\nThe remaining ₱' || to_char(v_left, p) || ' will be taken off your next order.' else '' end);
+      c.msg_ko || E'\n이번 주문 할인: -₱' || to_char(u.amount, 'FM999,999'),
+      c.msg_en || E'\nDiscount on this order: -₱' || to_char(u.amount, 'FM999,999'));
   exception when others then raise warning 'credit notify failed: %', sqlerrm; end;
   return null;
 end $$;
