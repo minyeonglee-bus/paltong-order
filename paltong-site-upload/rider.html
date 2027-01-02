@@ -331,6 +331,7 @@ const ST = {
   accepted:["주문 접수", "Accepted", "#2a9d8f"], awaiting_payment:["입금 대기", "Awaiting payment", "#d33d2a"], receipt_submitted:["결제 확인 중", "Checking payment", "#7a5cd3"],
   confirmed:["조리 중", "Cooking", "#2f8f4e"], delivering:["배달 중", "On the way", "#2a6fd3"], done:["배달 완료", "Delivered", "#6b6b6b"], cancelled:["취소됨", "Cancelled", "#9c8a7a"], new:["확인 중", "New", "#e5a731"],
 };
+const readySeen = new Set();
 async function loadOrders(){
   try{
     const [r, er] = await Promise.all([sb.rpc("rider_orders").then(unwrap), errandsOn ? sb.rpc("rider_errands").then(unwrap).catch(e => { if(/rider_errands|Could not find the function/.test(String(e.message))) errandsOn = false; return null; }) : null]);
@@ -341,6 +342,9 @@ async function loadOrders(){
     orders.forEach(o => known.add(o.id)); errands.forEach(e => known.add(e.id));
     if(!firstLoad && fresh.length){ beep(); if(navigator.vibrate) navigator.vibrate([300, 150, 300]); toast(T(`🛵 새 배달 #${fresh.map(o => o.order_no).join(", #")}`, `🛵 New delivery #${fresh.map(o => o.order_no).join(", #")}`), 5000); fresh.forEach(o => o._new = true); }
     if(!firstLoad && freshE.length){ beep(); if(navigator.vibrate) navigator.vibrate([300, 150, 300, 150, 300]); toast(T(`🧾 새 심부름: ${freshE.map(e => e.title).join(", ")}`, `🧾 New errand: ${freshE.map(e => e.title).join(", ")}`), 6000); freshE.forEach(e => e._new = true); }
+    const ready = orders.filter(o => o.status === "confirmed" && o.cooked_at && !readySeen.has(o.id)); ready.forEach(o => readySeen.add(o.id));   // 🍳 조리완료 → 소리 (배정은 조리 시작 때 미리 함, 사장님 1/2)
+    const readyOld = ready.filter(o => !fresh.includes(o));
+    if(!firstLoad && readyOld.length){ beep(); if(navigator.vibrate) navigator.vibrate([300, 150, 300]); toast(T(`🍳 음식 나왔어요 #${readyOld.map(o => o.order_no).join(", #")} — 픽업하세요`, `🍳 Food ready #${readyOld.map(o => o.order_no).join(", #")} — pick up now`), 6000); }
     firstLoad = false;
     renderList();
   }catch(e){ if(/not_rider/.test(String(e.message))){ await sb.auth.signOut({ scope: "local" }); location.reload(); return; } console.warn(e); }
@@ -364,13 +368,13 @@ function orderHTML(o){
   const s = o.status === "delivering" && o.arrived_at ? ["배송 도착", "Arrived", "#e07b00"] : o.status === "confirmed" && o.cooked_at ? ["🍳 조리 완료 · 픽업하세요", "Food ready · pick up", "#0f766e"] : (ST[o.status] || [o.status, o.status, "#888"]), live = o.status === "delivering";
   const items = (o.items || []).map(i => `${i.svc ? "🎁" : ""}${esc(LANG === "en" ? (i.en || i.name) : i.name)} ×${i.qty}`).join(", ");
   let act;
-  if(o.status === "confirmed") act = `<div class="row"><a class="btn ghost" href="${nav(storeLoc || {})}" target="_blank" rel="noopener" ${storeLoc ? "" : "hidden"}>🏪 ${T("가게", "Store")}</a><button class="btn red" data-pick="${o.id}" style="${storeLoc ? "" : "grid-column:1/-1"}">🛵 ${T("픽업·출발", "Picked up · Go")}</button></div>`;
+  if(o.status === "confirmed" && o.cooked_at) act = `<div class="row"><a class="btn ghost" href="${nav(storeLoc || {})}" target="_blank" rel="noopener" ${storeLoc ? "" : "hidden"}>🏪 ${T("가게", "Store")}</a><button class="btn red" data-pick="${o.id}" style="${storeLoc ? "" : "grid-column:1/-1"}">🛵 ${T("픽업·출발", "Picked up · Go")}</button></div>`;
   else if(live) act = `<div class="row"><a class="btn blue" href="${nav(o)}" target="_blank" rel="noopener">🧭 ${T("구글 길안내", "Google Maps")}</a><a class="btn ghost" href="${nav(o, "waze")}" target="_blank" rel="noopener">🚙 Waze</a>
       ${o.arrived_at   /* 배송 도착 → 배송 완료 (배달K와 같은 단계, 사장님 11/21) */
         ? `<button class="btn green" data-done="${o.id}" style="grid-column:1/-1">✅ ${T("배송 완료", "Delivered")}</button>`
         : `<button class="btn" data-arrive="${o.id}" style="grid-column:1/-1;background:#e07b00;color:#fff">📍 ${T("배송 도착", "Arrived")}</button>`}</div>
       <p class="hint" style="margin:6px 2px 0;font-size:12px">${o.arrived_at ? T("손님에게 음식을 전달하고 (현금이면 돈을 받고) '배송 완료'를 눌러주세요.", "Hand over the food (collect cash if needed), then tap 'Delivered'.") + " " : T("손님 건물·문 앞에 도착하면 '배송 도착'을 눌러주세요. ", "Tap 'Arrived' when you reach the customer. ")}${o.arrived_at ? "" : T("길안내를 켜도 이 앱을 화면 분할로 같이 띄워두면 위치가 계속 전송돼요.", "Keep this app open in split screen while navigating so your location keeps updating.")}</p>`;
-  else act = `<div class="wait">⏳ ${T("매장에서 조리·결제 확인 중이에요. 준비되면 '픽업·출발' 버튼이 켜져요.", "The store is still cooking / checking payment. The 'Picked up' button appears when it's ready.")}</div>`;
+  else act = `<div class="wait">⏳ ${T("매장에서 조리 중이에요. 조리가 끝나면 '픽업·출발' 버튼이 켜져요.", "Still cooking. The 'Picked up' button appears when the food is ready.")}</div>`;
   return `<div class="ord ${live ? "live" : ""} ${o._new ? "new" : ""}">
     <div class="oh"><span class="no">#${esc(o.order_no)}</span><span class="pill" style="background:${s[2]}">${T(s[0], s[1])}</span>
       ${o.scheduled_at ? `<span class="pill" style="background:#c2410c">⏰ ${tm(o.scheduled_at)}</span>` : ""}<span class="t">${live && o.picked_up_at ? T(`${tm(o.picked_up_at)} 출발`, `left ${tm(o.picked_up_at)}`) : tm(o.created_at)}</span></div>
